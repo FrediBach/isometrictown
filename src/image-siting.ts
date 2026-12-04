@@ -6,8 +6,6 @@
  */
 import { BUILT, LABELS, type Label } from './image-tone';
 import { chamferDistance, type Zones } from './image-zones';
-import { toneAt, type Target } from './image-read';
-import type { Camera } from './camera';
 import type { PinKindId } from './image-pins';
 import type { Town } from './tiles';
 
@@ -449,22 +447,4 @@ export function sitesOf(town: Town): Partial<Record<PinKindId, [number, number][
     for (const c of town.controls.crossings) add('crossing', c.x, c.y);
   }
   return out;
-}
-
-/**
- * How pale the picture is over the ground round a point, as it shows on the sheet: 0 the darkest a
- * town gets, 1 bare paper; null where none of the picture shows there. Pale sites (pitches, courts,
- * pools) suit pale parts of the picture, and stand in for the tone each would lay down until the
- * sites are calibrated (§3.7 of docs/plans/image-auto-placement.md).
- */
-export function toneAround(target: Target, cam: Pick<Camera, 'sx' | 'sy'>, x: number, y: number, r: number): number | null {
-  let sum = 0, n = 0;
-  for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
-    const t = toneAt(target, cam.sx(x + dx, y + dy), cam.sy(x + dx, y + dy, 0));
-    if (t !== null) {
-      sum += t;
-      n++;
-    }
-  }
-  return n ? sum / n : null;
 }

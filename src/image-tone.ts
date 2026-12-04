@@ -600,3 +600,166 @@ export function materialColour(label: Label, level: number, warmth: number, set:
   oklab(rgb[0], rgb[1], rgb[2], lab);
   return lab;
 }
+
+/** Kinds of site the town sets out whose look is measured, so the planner can weigh it against the picture. */
+export const SITE_LOOKS = ['football', 'tennis', 'basketball', 'track', 'pool', 'parking', 'cemetery', 'playground'] as const;
+export type SiteLook = (typeof SITE_LOOKS)[number];
+
+/**
+ * How much of each pen a kind of site lays down over its own footprint, as a share of the paper,
+ * at each tilt and scale measured: sites of one kind set out on a meadow, drawn by the real
+ * renderer and measured by `npm run calibrate -- --sites` (§3.7 of docs/plans/image-auto-placement.md).
+ */
+export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, number[]>>> = {
+  // Measured by npm run calibrate -- --sites at tilt 25°, 2026-12-04.
+  25: {
+    1000: {
+      football: [0, 0, 0.103, 0, 0.005],
+      tennis: [0, 0, 0.272, 0, 0.02],
+      basketball: [0, 0, 0.267, 0, 0.012],
+      track: [0, 0, 0.093, 0, 0],
+      pool: [0, 0.451, 0.003, 0, 0.076],
+      parking: [0.015, 0, 0.001, 0.001, 0.277],
+      cemetery: [0, 0, 0.014, 0, 0.095],
+      playground: [0, 0, 0.007, 0, 0.182],
+    },
+    2500: {
+      football: [0, 0, 0.256, 0, 0.013],
+      tennis: [0, 0, 0.603, 0, 0.05],
+      basketball: [0, 0, 0.59, 0, 0.031],
+      track: [0, 0, 0.153, 0, 0],
+      pool: [0, 0.428, 0.003, 0, 0.198],
+      parking: [0.005, 0, 0.027, 0.024, 0.469],
+      cemetery: [0.002, 0, 0.035, 0, 0.198],
+      playground: [0, 0, 0.029, 0, 0.209],
+    },
+    5000: {
+      football: [0, 0, 0.443, 0, 0.017],
+      tennis: [0, 0, 0.06, 0, 0],
+      basketball: [0, 0, 0.059, 0, 0],
+      track: [0, 0, 0.142, 0, 0],
+      pool: [0, 0.334, 0.003, 0, 0.373],
+      parking: [0, 0, 0.058, 0.006, 0.352],
+      cemetery: [0, 0, 0.1, 0, 0],
+      playground: [0, 0, 0.025, 0, 0],
+    },
+    8000: {
+      football: [0, 0, 0.044, 0, 0],
+      tennis: [0, 0, 0.046, 0, 0],
+      basketball: [0, 0, 0.05, 0, 0],
+      track: [0, 0, 0.204, 0, 0],
+      pool: [0, 0.34, 0.006, 0, 0.526],
+      parking: [0, 0, 0.044, 0.027, 0.562],
+      cemetery: [0, 0, 0.086, 0, 0],
+      playground: [0, 0, 0.034, 0, 0.003],
+    },
+  },
+  // Measured by npm run calibrate -- --sites at tilt 40°, 2026-12-04.
+  40: {
+    1000: {
+      football: [0, 0, 0.076, 0, 0.004],
+      tennis: [0.001, 0, 0.187, 0, 0.026],
+      basketball: [0.001, 0, 0.193, 0, 0.013],
+      track: [0, 0, 0.129, 0, 0],
+      pool: [0, 0.446, 0.001, 0, 0.066],
+      parking: [0.028, 0, 0.003, 0, 0.212],
+      cemetery: [0.012, 0, 0.019, 0, 0.055],
+      playground: [0, 0, 0.007, 0, 0.13],
+    },
+    2500: {
+      football: [0, 0, 0.186, 0, 0.01],
+      tennis: [0, 0, 0.454, 0, 0.039],
+      basketball: [0, 0, 0.454, 0, 0.023],
+      track: [0, 0, 0.119, 0, 0],
+      pool: [0, 0.446, 0, 0, 0.131],
+      parking: [0, 0, 0.015, 0, 0.359],
+      cemetery: [0.006, 0, 0.042, 0, 0.124],
+      playground: [0, 0, 0.018, 0, 0.223],
+    },
+    5000: {
+      football: [0, 0, 0.347, 0, 0.011],
+      tennis: [0, 0, 0.055, 0, 0],
+      basketball: [0, 0, 0.052, 0, 0],
+      track: [0, 0, 0.214, 0, 0],
+      pool: [0, 0.423, 0.002, 0, 0.19],
+      parking: [0.002, 0, 0.038, 0.006, 0.259],
+      cemetery: [0, 0, 0.097, 0, 0],
+      playground: [0, 0, 0.017, 0, 0],
+    },
+    8000: {
+      football: [0, 0, 0.036, 0, 0],
+      tennis: [0, 0, 0.036, 0, 0.001],
+      basketball: [0, 0, 0.031, 0, 0],
+      track: [0, 0, 0.158, 0, 0],
+      pool: [0, 0.366, 0.002, 0, 0.411],
+      parking: [0, 0, 0.017, 0.006, 0.421],
+      cemetery: [0, 0, 0.073, 0, 0.001],
+      playground: [0, 0, 0.034, 0, 0.002],
+    },
+  },
+  // Measured by npm run calibrate -- --sites at tilt 55°, 2026-12-04.
+  55: {
+    1000: {
+      football: [0, 0, 0.064, 0, 0.003],
+      tennis: [0, 0, 0.157, 0, 0.015],
+      basketball: [0, 0, 0.164, 0, 0.009],
+      track: [0, 0, 0.124, 0, 0],
+      pool: [0, 0.455, 0.001, 0, 0.048],
+      parking: [0.021, 0, 0, 0, 0.192],
+      cemetery: [0.016, 0, 0.021, 0, 0.033],
+      playground: [0, 0, 0.001, 0, 0.087],
+    },
+    2500: {
+      football: [0, 0, 0.16, 0, 0.007],
+      tennis: [0, 0, 0.381, 0, 0.036],
+      basketball: [0, 0, 0.401, 0, 0.019],
+      track: [0, 0, 0.153, 0, 0],
+      pool: [0, 0.442, 0, 0, 0.118],
+      parking: [0.008, 0, 0.001, 0.003, 0.321],
+      cemetery: [0.001, 0, 0.022, 0, 0.096],
+      playground: [0, 0, 0.007, 0, 0.14],
+    },
+    5000: {
+      football: [0, 0, 0.311, 0, 0.01],
+      tennis: [0, 0, 0.048, 0, 0],
+      basketball: [0, 0, 0.045, 0, 0],
+      track: [0, 0, 0.191, 0, 0],
+      pool: [0, 0.425, 0.002, 0, 0.241],
+      parking: [0.001, 0, 0.01, 0, 0.233],
+      cemetery: [0, 0, 0.098, 0, 0],
+      playground: [0, 0, 0.009, 0, 0],
+    },
+    8000: {
+      football: [0, 0, 0.032, 0, 0],
+      tennis: [0, 0, 0.032, 0, 0],
+      basketball: [0, 0, 0.032, 0, 0],
+      track: [0, 0, 0.142, 0, 0],
+      pool: [0, 0.368, 0.002, 0, 0.363],
+      parking: [0.001, 0, 0.022, 0.007, 0.358],
+      cemetery: [0, 0, 0.072, 0, 0.001],
+      playground: [0, 0, 0.014, 0, 0.001],
+    },
+  },
+};
+
+/** The tilts sites were measured at, lowest first. */
+const SITE_TILTS = Object.keys(SITE_MATERIALS).map(Number).sort((a, b) => a - b);
+
+/** Pen coverage of a kind of site at a scale and tilt: between the scales measured in log(scale), and between the tilts measured. */
+export function siteMaterial(kind: SiteLook, scale = 2500, tilt = 40): number[] {
+  const tilts = SITE_TILTS;
+  const lerp = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * Math.max(0, Math.min(1, t)));
+  const atScale = (tables: Record<number, Record<SiteLook, number[]>>) => {
+    const measured = Object.keys(tables).map(Number).sort((a, b) => a - b);
+    const s = Math.max(measured[0], Math.min(measured[measured.length - 1], scale));
+    let k = 0;
+    while (k < measured.length - 2 && measured[k + 1] < s) k++;
+    if (measured.length === 1) return tables[measured[0]][kind];
+    return lerp(tables[measured[k]][kind], tables[measured[k + 1]][kind], Math.log(s / measured[k]) / Math.log(measured[k + 1] / measured[k]));
+  };
+  const tl = Math.max(tilts[0], Math.min(tilts[tilts.length - 1], tilt));
+  let k = 0;
+  while (k < tilts.length - 2 && tilts[k + 1] < tl) k++;
+  if (tilts.length === 1) return atScale(SITE_MATERIALS[tilts[0]]);
+  return lerp(atScale(SITE_MATERIALS[tilts[k]]), atScale(SITE_MATERIALS[tilts[k + 1]]), (tl - tilts[k]) / (tilts[k + 1] - tilts[k]));
+}

@@ -11,6 +11,7 @@
  * kind are merged away. Likeness weighs the image against the priors that keep the town ordinary.
  */
 import type { Camera } from './camera';
+import { pointInRing } from './geo';
 import { learnCompat } from './image-adjacency';
 import { PAIRS } from './image-adjacency-data';
 import { DARKEST, type Target } from './image-read';
@@ -147,8 +148,12 @@ export type ZoneSettings = Pick<Settings, 'scale' | 'tilt' | 'likeness' | 'image
 /** Settings masks set for parts of the picture, at a ground position. */
 export type ZoneLocal = Partial<Record<'likeness' | 'neighbours' | 'townBias' | 'water' | 'districtSize', (x: number, y: number) => number>>;
 
-/** Ground pinned by hand to a label: a circle on the sheet with a soft edge `sf` wide across it (mm), and the ground point under its middle (local metres). */
-export type ZonePin = { sx: number; sy: number; sr: number; sf: number; x: number; y: number; label: Label };
+/**
+ * Ground pinned by hand to a label: a circle on the sheet with a soft edge `sf` wide across it (mm),
+ * and the ground point under its middle (local metres). With `pull`, the ground inside `ring` (on
+ * the ground, local metres) only leans to the label, by that much ΔE: hints the picture gives.
+ */
+export type ZonePin = { sx: number; sy: number; sr: number; sf: number; x: number; y: number; label: Label; pull?: number; ring?: number[] };
 /** What pinned ground adds to every other label, ΔE: far beyond anything the image or the priors can make up. */
 const PIN_COST = 1;
 /** What a pin's soft edge adds to every other label at its strongest, ΔE: about what the image says, so there the two weigh up the edge between them. */
@@ -272,6 +277,27 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   // Superpixels in a pin's soft edge lean towards its label, by how far in they lie (0 to 1).
   const leans = new Int8Array(count).fill(-1);
   const lean = new Float32Array(count);
+  // Superpixels the picture's hints lean towards a label, and by how much, ΔE.
+  const hints = pins.filter((p) => p.pull !== undefined);
+  const hinted = new Int8Array(count).fill(-1);
+  const hint = new Float32Array(count);
+  if (hints.length) {
+    // Hints only lean; the pins below are held.
+    pins = pins.filter((p) => p.pull === undefined);
+    const mx = new Float64Array(count), my = new Float64Array(count);
+    for (let c = 0; c < n; c++) {
+      mx[sp[c]] += bx0 + ((c % W) + 0.5) * cell;
+      my[sp[c]] += by0 + (Math.floor(c / W) + 0.5) * cell;
+    }
+    for (let s = 0; s < count; s++) {
+      const x = mx[s] / area[s], y = my[s] / area[s];
+      for (const p of hints)
+        if (p.ring && p.pull! > hint[s] && pointInRing(x, y, p.ring)) {
+          hint[s] = p.pull!;
+          hinted[s] = L(p.label);
+        }
+    }
+  }
   if (pins.length) {
     const mx = new Float64Array(count), my = new Float64Array(count);
     for (let c = 0; c < n; c++) {
@@ -383,6 +409,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
       data[s * K + k] = spWeight[s] * (best - preference) + priorOf(s) * (BASE[l] + urb);
       if (pinned[s] >= 0 && pinned[s] !== k) data[s * K + k] += PIN_COST;
       else if (pinned[s] < 0 && leans[s] >= 0 && leans[s] !== k) data[s * K + k] += PIN_PULL * lean[s];
+      if (pinned[s] < 0 && hinted[s] >= 0 && hinted[s] !== k) data[s * K + k] += hint[s];
     }
   }
 
@@ -502,8 +529,8 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
       for (const ci of order) {
         const list = comps[ci];
         const k = label[list[0]];
-        // Pinned ground stays, however small.
-        if (list.some((s) => pinned[s] === k)) continue;
+        // Pinned ground stays, however small, and so does ground a hint of the picture's won.
+        if (list.some((s) => pinned[s] === k || hinted[s] === k)) continue;
         const real = MIN_AREA[LABELS[k]];
         const cells = list.reduce((a, s) => a + area[s], 0);
         const like = likeAt ? list.reduce((a, s) => a + spLike[s] * area[s], 0) / cells : likeness;

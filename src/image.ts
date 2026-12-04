@@ -13,7 +13,7 @@ import { rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
-import { amenitiesOf, leftOut, parkingSites, reserveSites, type Anchor } from './image-amenities';
+import { amenitiesOf, leftOut, parkingSites, reserveSites, SITE_SIZE, type Anchor } from './image-amenities';
 import { crossingsAt, signalsNear } from './image-junctions';
 import { blocksOf, lotRing, Occupancy, type Block, type Vary } from './image-blocks';
 import { FloorplanGuides } from './image-floorplans';
@@ -28,11 +28,13 @@ import { fitImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
 import { readImage, remapTarget, targetGrid, type Target } from './image-read';
 import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinOutcomes, type PlacedPin } from './image-pins';
-import { amenityFactor, homesOf, toneAround, type Homes } from './image-siting';
+import { amenityFactor, homesOf, type Homes } from './image-siting';
+import { fieldHints, SiteFit } from './image-cues';
 import { streets, tramRoute, type Graph } from './image-streets';
 import { labelAt, zone, type Zones } from './image-zones';
 import { reachHeight, streamShapes } from './render';
 import { hash } from './rng';
+import { corners } from './shape';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { IMAGE_STYLE, STYLES, type Region, type Style, type StyleId } from './styles';
 import { empty, type Shape, type Town, type Way } from './tiles';
@@ -134,10 +136,13 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
     let zones = laid?.zones;
     if (!zones || laid?.zoneKey !== zoneKey) {
       note('Zoning the ground');
+      const likeness = localOf(masks, cam, 'likeness');
+      // Playing fields the picture plainly shows lean to park, so the streets leave them open.
+      const fields = fieldHints(target, cam, drawn.scale, drawn.tilt, likeness ?? (() => drawn.likeness), SITE_SIZE.football);
       zones = zone(target, reference, cam, [box[0] - PLAN_MARGIN, box[1] - PLAN_MARGIN, box[2] + PLAN_MARGIN, box[3] + PLAN_MARGIN], {
-        likeness: localOf(masks, cam, 'likeness'), neighbours: localOf(masks, cam, 'imageNeighbours'),
+        likeness, neighbours: localOf(masks, cam, 'imageNeighbours'),
         townBias: localOf(masks, cam, 'imageTownBias'), water: localOf(masks, cam, 'imageWater'), districtSize: localOf(masks, cam, 'imageDistrictSize'),
-      }, pinsAt(pins, 'zone').map((p) => ({ ...p, label: PIN_KINDS[p.kind].zone! })));
+      }, [...fields, ...pinsAt(pins, 'zone').map((p) => ({ ...p, label: PIN_KINDS[p.kind].zone! }))]);
     }
     note('Laying out streets');
     laid = { key: townKey, zoneKey, zones, streets: streetLayout(zones, target, drawn, cam, frame, box, style, note, masks, pins) };
@@ -296,9 +301,11 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   const everywhere = amenityFactor(set.imageAmenities);
   const amenity = local ? (x: number, y: number) => amenityFactor(local(x, y)) : () => everywhere;
   const carParks = parkingSites(town, s.zones, occ, s.vary, pins?.length ? { pins, reach: pinReach(set.scale), cam } : undefined, amenity);
+  const likeness = localOf(masks, cam, 'likeness') ?? (() => set.likeness);
+  const fit = new SiteFit(target, cam, s.zones, set.scale, set.tilt, likeness);
   const context: BuildContext = {
     cam, target, z: s.zones, set, style, box, vary: s.vary, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
-    parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, amenity,
+    parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, amenity, fit,
   };
   const monuments = landmarks(blocks, context, town);
   // Car parks beside the places people drive to, now that they stand.
@@ -312,8 +319,8 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   }
   for (const b of town.buildings) avoid.add(b.shape[0].pts);
   for (const p of town.pois) if (WANT[p.cls]) anchors.push({ x: p.x, y: p.y, want: WANT[p.cls] * more });
-  // A car park is pale: less likely where the picture is dark, as far as Likeness lets the picture count.
-  for (const a of anchors) a.want *= Math.max(0, 1 + 2 * set.likeness * ((toneAround(target, cam, a.x, a.y, 30) ?? 0.5) - 0.5));
+  // A car park is likelier where its ink and look suit the picture, as far as Likeness lets the picture count.
+  for (const a of anchors) a.want *= Math.max(0, 1 + fit.weight(a.x, a.y) * fit.fit('parking', corners({ cx: a.x, cy: a.y, ux: 1, uy: 0, L: 40, w: 30 })));
   for (const t of town.tagged) if (t.building && t.building !== 'civic' && WANT[t.building]) anchors.push({ x: t.x, y: t.y, want: WANT[t.building] * more });
   parkingSites(town, s.zones, occ, s.vary, { pins: [], reach: pinReach(set.scale), cam }, amenity, { list: anchors, avoid });
   context.ground = new Ground(town);
@@ -364,8 +371,8 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   town.pools = built.pools;
   town.landuse.push(...built.landuse);
   fieldBarns(town, ctx);
-  // Trees round churchyards and cemeteries, before the sites set aside for them count as built on.
-  const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
+  // Trees round churchyards and cemeteries, pinned or the town's own, before the sites set aside for them count as built on.
+  const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved || a.sitePin)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites)];
   // Crossings at school gates and bus stops, and lights near fire stations and hospitals, on a copy of the street plan's.
   if (town.controls) {

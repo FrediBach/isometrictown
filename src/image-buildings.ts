@@ -19,6 +19,7 @@ import { hash } from './rng';
 import { bestRect, corners } from './shape';
 import { walk } from './streets';
 import type { Camera } from './camera';
+import type { SiteFit } from './image-cues';
 import type { Target } from './image-read';
 import type { Settings } from './settings';
 import type { Style } from './styles';
@@ -81,7 +82,9 @@ export type BuildContext = { cam: Camera; target: Target; z: Zones; set: Setting
   /** How much the town provides of its own accord where a point stands: 1 as real towns, 0 none (`amenityFactor()`). */
   amenity?: (x: number, y: number) => number;
   /** Ids of the pins put up while laying out the town, before any building. */
-  placed?: ReadonlySet<string> };
+  placed?: ReadonlySet<string>;
+  /** How well the town's own sites fit the picture where they would stand (§3.7 of docs/plans/image-auto-placement.md). */
+  fit?: SiteFit };
 
 const rect = (F: [number, number], u: [number, number], v: [number, number], w: number, d: number): number[] => [
   F[0], F[1], F[0] + u[0] * w, F[1] + u[1] * w, F[0] + u[0] * w + v[0] * d, F[1] + u[1] * w + v[1] * d, F[0] + v[0] * d, F[1] + v[1] * d,

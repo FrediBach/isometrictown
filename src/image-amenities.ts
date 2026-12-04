@@ -5,9 +5,9 @@ import { lotRing, type Block, type Occupancy } from './image-blocks';
 import { toneAt, type Target } from './image-read';
 import { centre, containsSite, Footprints, Index, inShape, overlapsSite } from './image-check';
 import { labelAt, type Zones } from './image-zones';
-import { BUILT, type Label } from './image-tone';
+import { BUILT, type Label, type SiteLook } from './image-tone';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
-import { choose, Coverage, edgeAt, settlementNear, toneAround, type Settlement } from './image-siting';
+import { choose, Coverage, edgeAt, settlementNear, type Settlement } from './image-siting';
 import { pathLength, walk } from './streets';
 import { bestRect, corners } from './shape';
 import { LOD } from './lod';
@@ -240,8 +240,8 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
   return made;
 }
 
-// Half the site's length and breadth in metres, including room beyond the markings.
-const SITE_SIZE = {
+/** Half the length and breadth of each kind of site, m, with room beyond the markings: the largest each tries. */
+export const SITE_SIZE = {
   football: [29, 19], tennis: [13, 7], basketball: [15, 8.5], track: [45, 22], playground: [7, 4], pool: [12.5, 6.25],
   cemetery: [14, 10],
 } as const;
@@ -249,7 +249,7 @@ const SITE_SIZE = {
 type SiteKind = keyof typeof SITE_SIZE;
 type Site = { x: number; y: number; ux: number; uy: number };
 type Verge = Site & { way: Way; mx: number; my: number; side: number; distance: number };
-type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam' | 'style' | 'target'>> & {
+type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam' | 'style' | 'target' | 'fit'>> & {
   set: Pick<BuildContext['set'], 'likeness'> & Partial<Pick<BuildContext['set'], 'scale' | 'heightScale'>>;
 };
 
@@ -329,9 +329,13 @@ export function siteGround(town: Town, { cam, pins }: Pick<AmenityContext, 'cam'
 const OPEN_SITE = new Set(['park', 'meadow', 'suburb', 'rows', 'old', 'blocks', 'towers']);
 const SITE_AXES = Array.from({ length: 8 }, (_, i) => ({ ux: Math.cos(i * Math.PI / 8), uy: Math.sin(i * Math.PI / 8) }));
 
-/** Look for clear ground within walking distance. Recreation sites favour the park the pin points to. */
-function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pin: { x: number; y: number; kind: PinKindId }, reach: number,
-    grounds: Footprints, suitable: (q: number[]) => boolean, [half, deep]: readonly [number, number]): number[] | undefined {
+/**
+ * Look for clear ground within walking distance. Recreation sites favour the park the pin points to.
+ * A way to lie (`ux`, `uy`) is tried first; with `score`, the best-scoring way the nearest clear
+ * ground allows is taken instead of the first.
+ */
+function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pin: { x: number; y: number; kind: PinKindId; ux?: number; uy?: number }, reach: number,
+    grounds: Footprints, suitable: (q: number[]) => boolean, [half, deep]: readonly [number, number], score?: (q: number[]) => number): number[] | undefined {
   const parks = pin.kind === 'cemetery' ? [] : town.green;
   const host = parks.find(a => inShape(a, pin.x, pin.y));
   const vicinity = new Index();
@@ -351,17 +355,25 @@ function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pi
     return [normal];
   }).sort((a, b) => a.rank - b.rank || a.distance - b.distance);
   let edge: { ring: number[]; rank: number } | undefined;
+  const first = pin.ux !== undefined && pin.uy !== undefined ? [{ ux: pin.ux, uy: pin.uy }] : [];
   for (const s of candidates) {
     if (edge && s.rank > edge.rank) break;
-    const axes = s.ux === 1 && s.uy === 0 ? SITE_AXES : [s, ...SITE_AXES];
+    const axes = [...first, ...(s.ux === 1 && s.uy === 0 ? SITE_AXES : [s, ...SITE_AXES])];
+    let best: number[] | undefined, most = -Infinity;
     for (const { ux, uy } of axes) {
       const q = corners({ cx: s.x, cy: s.y, ux, uy, L: half * 2, w: deep * 2 });
       if (s.rank === 1 && !overlapsSite(host!, q)) continue;
       if (!onSheet(cam, q) || laid.touches(q) || grounds.touches(q) || !suitable(q) || ground.crossesStream(q)) continue;
-      if (s.rank === 1 || !s.park || containsSite(s.park, q)) return q;
+      if (s.rank === 1 || !s.park || containsSite(s.park, q)) {
+        if (!score) return q;
+        const v = score(q);
+        if (v > most) [best, most] = [q, v];
+        continue;
+      }
       // A small park can share the court's apron with the adjoining clear ground.
       edge ??= { ring: q, rank: s.rank };
     }
+    if (best) return best;
   }
   return edge?.ring;
 }
@@ -421,6 +433,9 @@ function townCemeteries(town: Town, ctx: AmenityContext, blocks: readonly Block[
   const amount = ctx.amenity ?? one;
   const sites: [number, number][] = town.landuse.filter(a => a.cls === 'cemetery' && a.sitePin).map(a => centre(a.shape[0].pts));
   const churches = blocks.flatMap(b => b.lots.filter(l => l.use === 'church').map(l => centre(lotRing(l))));
+  const fields = new Footprints();
+  for (const f of ctx.fit?.fields(SITE_SIZE.football) ?? []) fields.add(f.ring);
+  const offFields = (q: number[]) => suitable(q) && !fields.touches(q);
   for (const s of [...h.settlements].sort((a, b) => b.seen - a.seen || a.id - b.id)) {
     const f = amount(...s.core);
     if (s.seen <= 0 || f <= 0 || s.rank < 1) continue;
@@ -428,7 +443,7 @@ function townCemeteries(town: Town, ctx: AmenityContext, blocks: readonly Block[
     wanted -= sites.filter(([x, y]) => settlementNear(h, x, y, 100) === s).length;
     if (wanted <= 0) continue;
     // The settlement's rim that shows, where its last houses meet open land.
-    const rim: [number, number, number][] = [];
+    const rim: Cand[] = [];
     for (let k = 0; k < h.homes.length; k++) {
       if (h.settlement[k] !== s.id || !h.view[k] || h.edge[k] > 100) continue;
       const i = k % h.W, j = (k - i) / h.W;
@@ -436,13 +451,13 @@ function townCemeteries(town: Town, ctx: AmenityContext, blocks: readonly Block[
       if (labelAt(ctx.z, x, y) === 'works') continue;
       rim.push([x, y, 1 - Math.abs(h.edge[k] - 40) / 100 + (churches.some(([cx, cy]) => Math.hypot(cx - x, cy - y) < 400) ? 0.3 : 0)]);
     }
-    // Smaller settlements have smaller burial grounds.
+    // Smaller settlements have smaller burial grounds, off the playing fields the picture shows.
     const sizes = CEMETERY_SIZES.slice(s.rank >= 3 ? 0 : s.rank === 2 ? 1 : 2);
     let tries = 10;
-    choose(rim, ([x, y, v]) => (sites.some(([a, b]) => Math.hypot(a - x, b - y) < apart(CEMETERY_SPACING, f)) ? -1 : v), ([x, y]) => {
+    choose(fitted(ctx, 'cemetery', rim, sizes[0]), ([x, y, v]) => (sites.some(([a, b]) => Math.hypot(a - x, b - y) < apart(CEMETERY_SPACING, f)) ? -1 : v), ([x, y]) => {
       if (tries-- <= 0) return false;
       let q: number[] | undefined;
-      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind: 'cemetery' }, 80, grounds, suitable, size))) break;
+      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind: 'cemetery' }, 80, grounds, offFields, size))) break;
       if (!q) return false;
       addSite(town, 'cemetery', q, ...centre(q), undefined, true);
       grounds.add(q);
@@ -466,16 +481,51 @@ const POOL_SPACING = 3000;
 const EUROPEAN_STYLES = new Set(['alpine', 'dutch', 'central', 'nordic', 'british', 'french', 'mediterranean', 'eastern']);
 const WARM = new Set(['mediterranean', 'arid', 'tropical', 'american', 'antipodean']);
 
+/** A candidate centre for a site, how much it is wanted there, and a way to lie the picture suggests. */
+type Cand = [x: number, y: number, v: number, ux?: number, uy?: number];
+
+/** What a cue the picture shows starts at, below a settlement's best rim, so that only the picture's weight lifts it. */
+const CUE_BASE = 0.8;
+/** How far from a settlement a cue may stand and still count for it, m. */
+const CUE_REACH = 500;
+/** The least weighted fit a playing field the picture plainly shows (`SiteFit.fields()`) must have to bring a pitch beyond the settlement's budget, as far as doubling it. */
+const CUE_STRONG = 0.5;
+/** Candidates that come from cues: the picture says where, so their sites are sought close by. */
+const FROM_CUES = new WeakSet<Cand>();
+
 /**
- * Candidates for a pale site (a pitch, a court, a pool) with their values raised where the picture is
- * pale round them and lowered where it is dark, as far as Likeness lets the picture count.
+ * Candidates for a kind of site with their values raised where it fits the picture and lowered
+ * where it doesn't, as far as Likeness lets the picture count (`SiteFit.fit()`).
  */
-function paleness(ctx: AmenityContext) {
-  const { target, cam } = ctx;
-  const weight = 2 * Math.max(0, Math.min(1, ctx.set.likeness));
-  return (cands: [number, number, number][], r: number): [number, number, number][] => target && cam
-    ? cands.map(([x, y, v]) => [x, y, v + weight * ((toneAround(target, cam, x, y, r) ?? 0.5) - 0.5)])
-    : cands;
+function fitted(ctx: AmenityContext, kind: SiteLook, cands: Cand[], [half, deep]: readonly [number, number]): Cand[] {
+  const { fit } = ctx;
+  if (!fit) return cands;
+  return cands.map(([x, y, v, ux, uy]): Cand => {
+    const w = fit.weight(x, y);
+    return w ? [x, y, v + w * fit.fit(kind, corners({ cx: x, cy: y, ux: ux ?? 1, uy: uy ?? 0, L: half * 2, w: deep * 2 })), ux, uy] : [x, y, v, ux, uy];
+  });
+}
+
+/**
+ * Cues the picture shows for a kind about a settlement, valued as candidates, and those that show
+ * the kind so plainly they may bring more than the budget; none where the picture doesn't count.
+ */
+function cuesFor(ctx: AmenityContext, kind: SiteLook, [half, deep]: readonly [number, number], s: Settlement, shows: (x: number, y: number) => boolean): { all: Cand[]; plain: Cand[] } {
+  const { fit, homes: h } = ctx;
+  const all: Cand[] = [], plain: Cand[] = [];
+  if (!fit || !h) return { all, plain };
+  const fields = kind === 'football' ? fit.fields([half, deep]) : [];
+  for (const c of fit.cues(kind, [half, deep])) {
+    const w = fit.weight(c.x, c.y);
+    if (!w || !shows(c.x, c.y) || settlementNear(h, c.x, c.y, CUE_REACH) !== s) continue;
+    const { ux, uy } = fit.axisOf(c, [half, deep]) ?? { ux: undefined, uy: undefined };
+    const v = w * fit.fit(kind, corners({ cx: c.x, cy: c.y, ux: ux ?? 1, uy: uy ?? 0, L: half * 2, w: deep * 2 }));
+    const cand: Cand = [c.x, c.y, CUE_BASE + v, ux, uy];
+    FROM_CUES.add(cand);
+    all.push(cand);
+    if (v >= CUE_STRONG && fields.some((f) => f.x === c.x && f.y === c.y)) plain.push(cand);
+  }
+  return { all, plain };
 }
 
 /** The corners of the `k`th of `n` equal parts of a rectangle from `corners()`, cut across its width. */
@@ -505,24 +555,27 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
   }
   for (const p of town.pois) if (p.cls === 'pitch' && (p.sub === 'football' || p.sub === 'tennis' || p.sub === 'basketball')) of(p.sub).push([p.x, p.y]);
   const near = (kind: SiteKind, x: number, y: number, d: number) => of(kind).some(([a, b]) => Math.hypot(a - x, b - y) < d);
-  const pale = paleness(ctx);
   const big = town.green.filter(g => Math.abs(ringArea(g[0].pts)) >= 10000).map(g => centre(g[0].pts));
   const draw = (e: number, s: Settlement, salt: number) => Math.floor(e) + (ctx.vary(...s.core, salt) < e % 1 ? 1 : 0);
   /** Put up to `wanted` sites of a kind at the best of `cands`, each trying its sizes largest first, and say where each stood. */
-  const place = (kind: SiteKind, cands: [number, number, number][], wanted: number, sizes: (readonly [number, number])[], spacing: number, add: (q: number[]) => void = (q) => addSite(town, kind, q, ...centre(q), undefined, true)) => {
+  const place = (kind: SiteKind, cands: Cand[], wanted: number, sizes: (readonly [number, number])[], spacing: number, add: (q: number[]) => void = (q) => addSite(town, kind, q, ...centre(q), undefined, true), least = -Infinity) => {
     let tries = 8;
     const stood: number[][] = [];
-    if (wanted > 0) choose(cands, ([x, y, v]) => (near(kind, x, y, apart(spacing, amount(x, y))) ? -1 : v), ([x, y]) => {
+    if (wanted > 0) choose(cands, ([x, y, v]) => (near(kind, x, y, apart(spacing, amount(x, y))) ? -1 : v), (cand) => {
       if (tries-- <= 0) return false;
+      const [x, y, , ux, uy] = cand;
+      // Turned the way that fits the picture best, where it counts.
+      const fit = ctx.fit, w = fit?.weight(x, y) ?? 0;
+      const score = fit && w > 0 ? (q: number[]) => w * fit.fit(kind, q) : undefined;
       let q: number[] | undefined;
-      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind }, 90, grounds, suitable, size))) break;
+      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind, ux, uy }, FROM_CUES.has(cand) ? size[1] : 90, grounds, suitable, size, score))) break;
       if (!q) return false;
       add(q);
       grounds.add(q);
       of(kind).push(centre(q));
       stood.push(q);
       return true;
-    }, -Infinity, wanted);
+    }, least, wanted);
     return stood;
   };
   for (const s of [...h.settlements].sort((a, b) => b.seen - a.seen || a.id - b.id)) {
@@ -531,7 +584,7 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
     const mine = (x: number, y: number) => settlementNear(h, x, y, 150) === s && shows(x, y);
     const count = (kind: SiteKind) => of(kind).filter(([x, y]) => settlementNear(h, x, y, 300) === s).length;
     // Where the settlement meets open land, and its large parks.
-    const rim: [number, number, number][] = [];
+    const rim: Cand[] = [];
     for (let k = 0; k < h.homes.length; k++) {
       if (h.settlement[k] !== s.id || !h.view[k] || h.edge[k] > 150) continue;
       const i = k % h.W, j = (k - i) / h.W;
@@ -541,13 +594,18 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
       // Best at the settlement's last row, so the ground taken is mostly the open land beyond.
       rim.push([x, y, 1 - Math.abs(h.edge[k] - 30) / 150 + (label === 'suburb' ? 0.2 : 0)]);
     }
-    const parks: [number, number, number][] = big.filter(([x, y]) => mine(x, y)).map(([x, y]) => [x, y, 1.2]);
+    const parks: Cand[] = big.filter(([x, y]) => mine(x, y)).map(([x, y]) => [x, y, 1.2]);
 
     // Sports grounds: a pitch for each village big enough, more in towns, and a running track at a town's first.
     const least = SPORTS_LEAST[EUROPEAN_STYLES.has(style) ? 0 : 1];
     if (s.homes >= least) {
-      const wanted = (s.rank >= 2 ? 1 + Math.floor((s.seen * f) / SPORTS_HOMES) : 1) - count('football');
-      const placed = place('football', pale([...parks, ...rim], 30), wanted, [SITE_SIZE.football, [21, 14]], SPORTS_SPACING);
+      const budget = s.rank >= 2 ? 1 + Math.floor((s.seen * f) / SPORTS_HOMES) : 1;
+      const sizes = [SITE_SIZE.football, [21, 14] as const];
+      const had = count('football');
+      const cues = cuesFor(ctx, 'football', SITE_SIZE.football, s, shows);
+      const placed = place('football', [...fitted(ctx, 'football', [...parks, ...rim], SITE_SIZE.football), ...cues.all], budget - had, sizes, SPORTS_SPACING);
+      // Where the picture plainly shows playing fields, more grounds than the budget, at most twice as many.
+      placed.push(...place('football', cues.plain, Math.min(cues.plain.length, 2 * budget - had - placed.length), sizes, 2 * SITE_SIZE.football[0], undefined, 0));
       if (s.rank >= 3 && placed.length && !count('track')) {
         const [x, y] = centre(placed[0]);
         place('track', [[x, y, 1]], 1, [SITE_SIZE.track], 0);
@@ -557,7 +615,8 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
     if (s.rank >= 2) {
       const wanted = draw((s.seen * f) / TENNIS_HOMES, s, 14213) - Math.ceil(count('tennis') / 2);
       const courts = 2 + Math.floor(3 * ctx.vary(...s.core, 14214));
-      place('tennis', pale([...parks, ...rim], 20), wanted, [4, 3, 2].filter(n => n <= courts).map(n => [SITE_SIZE.tennis[0], SITE_SIZE.tennis[1] * n] as const), 800, (q) => {
+      const club = [SITE_SIZE.tennis[0], SITE_SIZE.tennis[1] * 2] as const;
+      place('tennis', [...fitted(ctx, 'tennis', [...parks, ...rim], club), ...cuesFor(ctx, 'tennis', club, s, shows).all], wanted, [4, 3, 2].filter(n => n <= courts).map(n => [SITE_SIZE.tennis[0], SITE_SIZE.tennis[1] * n] as const), 800, (q) => {
         const n = Math.round(Math.hypot(q[6] - q[0], q[7] - q[1]) / (2 * SITE_SIZE.tennis[1]));
         for (let k = 0; k < n; k++) {
           const c = part(q, k, n);
@@ -567,7 +626,7 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
     }
     // Basketball courts on the open ground among blocks and towers.
     let tall = 0;
-    const among: [number, number, number][] = [];
+    const among: Cand[] = [];
     for (let k = 0; k < h.homes.length; k++) {
       if (h.settlement[k] !== s.id || !h.view[k]) continue;
       const i = k % h.W, j = (k - i) / h.W;
@@ -577,11 +636,13 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
       tall += h.homes[k];
       if (i % 2 === 0 && j % 2 === 0) among.push([x, y, label === 'towers' ? 1.2 : 1]);
     }
-    place('basketball', pale(among, 12), draw((tall * f) / BASKETBALL_HOMES, s, 14215) - count('basketball'), [SITE_SIZE.basketball], 500);
+    place('basketball', fitted(ctx, 'basketball', among, SITE_SIZE.basketball), draw((tall * f) / BASKETBALL_HOMES, s, 14215) - count('basketball'), [SITE_SIZE.basketball], 500);
     // A public pool in a park or beside the sports ground, in larger towns.
-    const grounds_ = of('football').filter(([x, y]) => mine(x, y)).map(([x, y]) => [x, y, 1.1] as [number, number, number]);
+    const grounds_ = of('football').filter(([x, y]) => mine(x, y)).map(([x, y]): Cand => [x, y, 1.1]);
     const pools = draw((s.seen * f) / (WARM.has(style) ? WARM_POOL_HOMES : POOL_HOMES), s, 14216) - count('pool');
-    place('pool', pale([...parks, ...grounds_, ...rim.map(([x, y, v]) => [x, y, v * 0.5] as [number, number, number])], 15), pools, [SITE_SIZE.pool], POOL_SPACING);
+    // A pool's look in a picture is pale and blue, which tone alone can't tell, so it has no cues.
+    const pool = fitted(ctx, 'pool', [...parks, ...grounds_, ...rim.map(([x, y, v]): Cand => [x, y, v * 0.5])], SITE_SIZE.pool);
+    place('pool', pool, pools, [SITE_SIZE.pool], POOL_SPACING);
   }
 }
 

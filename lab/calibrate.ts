@@ -7,17 +7,19 @@
  */
 import { Camera } from '../src/camera';
 import { Frame } from '../src/geo';
-import { drawnAs, imageRegion, imageScene, imageTown } from '../src/image';
+import { drawnAs, imageBuild, imageLayout, imageRegion, imageScene, imageTown } from '../src/image';
+import type { PlacedPin } from '../src/image-pins';
 import { readImage } from '../src/image-read';
 import { predict } from '../src/image-tune';
-import { blur, BUILT, coverage, LABELS, MATERIALS, type Label, type Material } from '../src/image-tone';
+import { blur, BUILT, coverage, LABELS, MATERIALS, SITE_LOOKS, type Label, type Material, type SiteLook } from '../src/image-tone';
 import type { Zones } from '../src/image-zones';
 import { reachHeight, render } from '../src/render';
+import { plan, toSvg } from '../src/plot';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings';
 import { STYLES } from '../src/styles';
 import { paint, PICTURES } from '../test/support/pictures';
 
-export { LABELS };
+export { LABELS, SITE_LOOKS };
 
 /** The settings swatches are drawn with: image mode as it starts, on A4 with no margin notes. */
 export function swatchSettings(scale: number, tilt: number): Settings {
@@ -44,6 +46,76 @@ export function swatch(label: Label, level: number, warmth: number, scale = 2500
   const [x0, y0, x1, y1] = cam.rect;
   const g = { x0: x0 + (x1 - x0) * 0.2, y0: y0 + (y1 - y0) * 0.2, cell: 0.5, W: Math.floor(((x1 - x0) * 0.6) / 0.5), H: Math.floor(((y1 - y0) * 0.6) / 0.5) };
   return coverage(drawing.pens, g, set.penWidth).map((c) => c.reduce((a, v) => a + v, 0) / c.length);
+}
+
+/** The landuse class each kind of site is drawn as. */
+const SITE_CLS: Record<SiteLook, string> = { football: 'pitch', tennis: 'pitch', basketball: 'pitch', track: 'track', pool: 'swimming_pool', parking: 'parking', cemetery: 'cemetery', playground: 'playground' };
+
+/**
+ * Mean coverage of each pen over the footprints of one kind of site (§3.7 of
+ * docs/plans/image-auto-placement.md): pins of that kind on a grid over a meadow, each standing
+ * on ground of its own, drawn by the real renderer, measured over every site that was made.
+ */
+export function siteSwatch(kind: SiteLook, scale = 2500, tilt = 40, keep = false): { cov: number[]; sites: number; svg?: string; at: [number, number][] } {
+  const set = { ...swatchSettings(scale, tilt), imageAmenities: 0 };
+  const cam = new Camera(set);
+  const frame = new Frame(set.center);
+  const box = cam.region(reachHeight(set));
+  const pad = 400;
+  const cell = 8;
+  const W = Math.ceil((box[2] - box[0] + 2 * pad) / cell);
+  const H = Math.ceil((box[3] - box[1] + 2 * pad) / cell);
+  // Car parks need a street to drive in from, so they stand among low suburbs; everything else on meadow.
+  const label = kind === 'parking' ? 'suburb' : 'meadow';
+  const zones: Zones = { x0: box[0] - pad, y0: box[1] - pad, cell, W, H, label: new Uint8Array(W * H).fill(LABELS.indexOf(label)), level: new Float32Array(W * H), warmth: new Float32Array(W * H).fill(1), sp: new Int32Array(W * H) };
+  const region = imageRegion(set);
+  const style = STYLES[region.style];
+  const target = readImage(paint('Flat', () => [128, 128, 128]), set, cam.rect);
+  // Pins far enough apart that each finds ground of its own.
+  const [x0, y0, x1, y1] = cam.rect;
+  const step = Math.max(12, 150 * cam.s);
+  const pins: PlacedPin[] = [];
+  for (let sy = y0 + (y1 - y0) * 0.15; sy < y1 - (y1 - y0) * 0.15; sy += step)
+    for (let sx = x0 + (x1 - x0) * 0.15; sx < x1 - (x1 - x0) * 0.15; sx += step) {
+      const [x, y] = cam.ground(sx, sy);
+      pins.push({ id: `p${pins.length}`, kind, sx, sy, sr: 0, sf: 0, x, y });
+    }
+  const layout = imageLayout(zones, target, set, cam, frame, box, style, undefined, undefined, pins);
+  const { town } = imageBuild(layout, target, set, cam, undefined, false, undefined, undefined, pins);
+  const drawing = render(town, set, frame, style, undefined, region.left, null, target);
+  const g = { x0, y0, cell: 0.5, W: Math.floor((x1 - x0) / 0.5), H: Math.floor((y1 - y0) / 0.5) };
+  const cov = coverage(drawing.pens, g, set.penWidth);
+  const sum = [0, 0, 0, 0, 0];
+  let n = 0, sites = 0;
+  const at: [number, number][] = [];
+  for (const a of town.landuse) {
+    if (!a.sitePin || a.cls !== SITE_CLS[kind]) continue;
+    const ring = a.shape[0].pts;
+    const sheet: number[] = [];
+    for (let k = 0; k < ring.length; k += 2) sheet.push(cam.sx(ring[k], ring[k + 1]), cam.sy(ring[k], ring[k + 1], 0));
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (let k = 0; k < sheet.length; k += 2) {
+      bx0 = Math.min(bx0, sheet[k]); bx1 = Math.max(bx1, sheet[k]);
+      by0 = Math.min(by0, sheet[k + 1]); by1 = Math.max(by1, sheet[k + 1]);
+    }
+    sites++;
+    at.push([(bx0 + bx1) / 2, (by0 + by1) / 2]);
+    for (let j = Math.max(0, Math.floor((by0 - g.y0) / g.cell)); j <= Math.min(g.H - 1, Math.floor((by1 - g.y0) / g.cell)); j++)
+      for (let i = Math.max(0, Math.floor((bx0 - g.x0) / g.cell)); i <= Math.min(g.W - 1, Math.floor((bx1 - g.x0) / g.cell)); i++) {
+        if (!inside(sheet, g.x0 + (i + 0.5) * g.cell, g.y0 + (j + 0.5) * g.cell)) continue;
+        for (let p = 0; p < 5; p++) sum[p] += cov[p][j * g.W + i];
+        n++;
+      }
+  }
+  return { cov: sum.map((v) => (n ? v / n : 0)), sites, at, svg: keep ? toSvg(plan(drawing.pens, set).pens, set, cam.sheet) : undefined };
+}
+
+/** Whether a point lies inside a ring of flat x, y pairs. */
+function inside(ring: number[], x: number, y: number): boolean {
+  let at = false;
+  for (let a = 0, b = ring.length - 2; a < ring.length; b = a, a += 2)
+    if ((ring[a + 1] > y) !== (ring[b + 1] > y) && x < ((ring[b] - ring[a]) * (y - ring[a + 1])) / (ring[b + 1] - ring[a + 1]) + ring[a]) at = !at;
+  return at;
 }
 
 /**

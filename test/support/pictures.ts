@@ -1,6 +1,6 @@
 /**
  * Offline image-mode fixtures shared by the tests and the likeness lab. The synthetic pictures
- * cover gradients, colour bands, oriented stripes, bright lines and a soft landscape.
+ * cover gradients, colour bands, oriented stripes, bright lines, a soft landscape and playing fields.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -68,5 +68,18 @@ export const PICTURES: Record<string, () => Picture> = {
       const g = 120 + 70 * n + sky * 90 - village * 40;
       const b = 70 + 30 * n + sky * 150 - village * 30;
       return [r, g, b];
+    }),
+  /** Playing fields: pale rectangles, two turned, and a pale ring on green beside a mid-grey town. */
+  fields: () =>
+    paint('Fields', (u, v) => {
+      const box = (cu: number, cv: number, hu: number, hv: number, turn = 0) => {
+        // In the picture's pixels, so a turned box stays a rectangle.
+        const x = (u - cu) * W, y = (v - cv) * H, c = Math.cos(turn), s = Math.sin(turn);
+        return Math.abs(x * c + y * s) < hu * W && Math.abs(-x * s + y * c) < hv * H;
+      };
+      const ring = Math.abs(Math.hypot((u - 0.84) * W, (v - 0.24) * H) - 0.075 * H) < 0.018 * H;
+      if (box(0.6, 0.3, 0.035, 0.022) || box(0.8, 0.62, 0.035, 0.022, 0.5) || box(0.56, 0.72, 0.035, 0.022, -0.5) || ring) return [228, 240, 212];
+      const n = patch(u * 6, v * 6, 1, 4);
+      return u < 0.36 + 0.04 * (n - 0.5) ? grey(105 + 30 * n) : [125 + 10 * n, 195 + 10 * n, 100];
     }),
 };

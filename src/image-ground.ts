@@ -296,8 +296,8 @@ export function treesOf(blocks: Block[], yards: Area[], laid: Footprints, ground
   }
   for (const y of yards) {
     const ring = y.shape[0].pts;
-    // A town cemetery keeps its trees along its walls, so the rows of headstones show.
-    scatter(ring, YARD_SPACING, 2.5, (_, __, r) => (r(14079) < 0.6 ? { r: 2.2 + r(14080), h: 8 + 4 * r(14081), conifer: r(14082) < 0.5 } : null), y.reserved ? 9 : Infinity, true);
+    // A town cemetery, pinned or the town's own, keeps its trees along its walls, so the rows of headstones show.
+    scatter(ring, YARD_SPACING, 2.5, (_, __, r) => (r(14079) < 0.6 ? { r: 2.2 + r(14080), h: 8 + 4 * r(14081), conifer: r(14082) < 0.5 } : null), y.reserved || y.sitePin ? 9 : Infinity, true);
   }
   return trees;
 }

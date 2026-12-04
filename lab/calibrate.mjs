@@ -7,6 +7,7 @@
  *   npm run calibrate                      at 1:1000, 1:2500, 1:5000 and 1:8000
  *   npm run calibrate -- --scales 2500 --tilt 25   one tilt; the table in src/image-tone.ts holds 25°, 40° and 55°
  *   npm run calibrate -- --fit             fit the table in src/image-tone.ts to towns from the test pictures
+ *   npm run calibrate -- --sites --tilt 40 what each kind of site lays down, for SITE_MATERIALS
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +33,25 @@ const BUILT = new Set(['works', 'suburb', 'rows', 'old', 'blocks', 'towers']);
 const r3 = (v) => Number(v.toFixed(3));
 const row = (c) => `[${c.map(r3).join(', ')}]`;
 
+if (argv.includes('--sites')) {
+  // Sites of one kind on a meadow, measured over their own footprints.
+  console.log(`  // Measured by npm run calibrate -- --sites at tilt ${tilt}°, ${new Date().toISOString().slice(0, 10)}.`);
+  console.log(`  ${tilt}: {`);
+  for (const scale of scales) {
+    console.log(`    ${scale}: {`);
+    for (const kind of lab.SITE_LOOKS) {
+      const t0 = performance.now();
+      const { cov, sites } = lab.siteSwatch(kind, scale, tilt);
+      console.log(`      ${kind}: ${row(cov)},`);
+      process.stderr.write(`1:${scale} ${kind}: ${sites} sites, ${Math.round(performance.now() - t0)} ms\n`);
+    }
+    console.log('    },');
+  }
+  console.log('  },');
+  await runner.close();
+  await server.close();
+  process.exit(0);
+}
 if (argv.includes('--fit')) {
   // Fitted to real towns drawn from the test pictures, with the swatches as the prior.
   const pictures = opt('images', 'gradient,disc,bands,stripes,cross,landscape').split(',');
