@@ -85,3 +85,21 @@ test('long vineyard rows run through the clicked part of a broad parcel at the d
   const rows = tally.get('ground/vineyards') ?? [];
   expect(rows.filter(row => passesWithin(row, p.sx, p.sy, p.sr)).length).toBeGreaterThanOrEqual(3);
 });
+
+test('marsh, scrub and exposed rock draw where pinned, with the later cover winning the same ground', () => {
+  const picture = PICTURES.gradient();
+  const base = selectPicture(toImageMode(DEFAULT_SETTINGS), picture);
+  const meadow = newPin('meadow', []);
+  const marsh = newPin('marsh', [meadow]);
+  const scrub = newPin('scrub', [meadow, marsh], 0.23, 0.26);
+  const rock = newPin('rock', [meadow, marsh, scrub], 0.73, 0.68);
+  const pins = [meadow, marsh, scrub, rock];
+  const { scene, cam, tally } = drawImage({ ...base, imagePins: pins }, picture);
+  expect(scene.pins).toEqual({ [meadow.id]: false, [marsh.id]: true, [scrub.id]: true, [rock.id]: true });
+  const placed = fitImage(cam.rect, picture.w, picture.h, base.imageFit, base.imageFocus);
+  for (const [pin, facet] of [[marsh, /^ground\/marsh$/], [scrub, /\/scrub-bushes\//], [rock, /^ground\/rock$/]] as const) {
+    const [p] = placePins([pin], cam, placed, picture.w, picture.h);
+    const visible = [...tally].some(([name, lines]) => facet.test(name) && lines.some(line => passesWithin(line, p.sx, p.sy, p.sr)));
+    expect(visible, pin.kind).toBe(true);
+  }
+});

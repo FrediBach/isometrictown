@@ -6,9 +6,9 @@
  * blocks don't reach (dead ends, the town's outer edge) get buildings set along them.
  */
 import { pointInRing, ringArea, toRing } from './geo';
-import { civicSites, parishChurch } from './image-amenities';
+import { civicSites, parishChurch, siteGround, streetView } from './image-amenities';
 import { CORNER, frontage, lotDepth, lotRing, merge, Occupancy, onLot, pavementOf, ROWS, strip, type Block, type Lot, type Vary } from './image-blocks';
-import { centre, Footprints, inShape, simpleFootprint, type Ground } from './image-check';
+import { centre, containsSite, Footprints, inShape, simpleFootprint, type Ground } from './image-check';
 import { footprintAtDensity, vacant, type PlotDensity } from './image-density';
 import { learntPlan, planFill, type FloorplanGuides } from './image-floorplans';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
@@ -576,7 +576,9 @@ function landmarkRing(l: Lot, use: 'church' | 'school' | 'hospital', r: (salt: n
 /** A pinned landmark's own site: its footprint, the ground cleared round it, the path to its street, and how far it stands from the pin. */
 type Site = { ring: number[]; clear: number[]; yard: number[]; path: number[] | null; d: number };
 /** Footprints a pinned landmark's own site tries, largest first: along the street and into the site, m. */
-const SITE_SIZES: Record<NonNullable<Lot['use']>, [number, number][]> = {
+const SITE_SIZES: Record<NonNullable<Lot['use']> | 'castle' | 'pocketSquare', [number, number][]> = {
+  castle: [[24, 19], [20, 16], [16, 12]],
+  pocketSquare: [[32, 28], [22, 20], [14, 14]],
   church: [[14, 30], [12, 24], [10, 18]],
   townhall: [[26, 18], [20, 15], [16, 12]],
   school: [[44, 14], [32, 12], [24, 11]],
@@ -608,13 +610,13 @@ const ccw = (q: number[]) => {
  * to one of the streets nearest the pin, set back from it on free ground, with a path to it where
  * it stands back, as near the pin as one fits within reach. Null where none fits.
  */
-function pinnedSite(p: PlacedPin, use: NonNullable<Lot['use']>, c: BuildContext): Site | null {
+function pinnedSite(p: PlacedPin, use: keyof typeof SITE_SIZES, c: BuildContext, site?: { streets: Way[]; suitable: (ring: number[]) => boolean }): Site | null {
   const reach = pinReach(c.set.scale);
   const [bx0, by0, bx1, by1] = c.box;
-  type Seg = { ax: number; ay: number; u: [number, number]; t: number; d: number; kerb: number };
+  type Seg = { ax: number; ay: number; u: [number, number]; len: number; t: number; d: number; kerb: number };
   const segs: Seg[] = [];
-  for (const w of c.ways) {
-    if (w.kind !== 'road') continue;
+  for (const w of site?.streets ?? c.ways) {
+    if (w.kind !== 'road' && !(site && w.kind === 'path')) continue;
     for (let k = 2; k < w.pts.length; k += 2) {
       const ax = w.pts[k - 2], ay = w.pts[k - 1], dx = w.pts[k] - ax, dy = w.pts[k + 1] - ay;
       const len = Math.hypot(dx, dy);
@@ -622,14 +624,16 @@ function pinnedSite(p: PlacedPin, use: NonNullable<Lot['use']>, c: BuildContext)
       const u: [number, number] = [dx / len, dy / len];
       const t = Math.max(0, Math.min(len, (p.x - ax) * u[0] + (p.y - ay) * u[1]));
       const d = Math.hypot(ax + u[0] * t - p.x, ay + u[1] * t - p.y);
-      if (d < reach + 40) segs.push({ ax, ay, u, t, d, kerb: w.width / 2 + pavementOf(w.cls) + 1 });
+      if (d < reach + 40) segs.push({ ax, ay, u, len, t, d, kerb: w.width / 2 + (w.kind === 'road' ? pavementOf(w.cls) : 1) + 1 });
     }
   }
   segs.sort((a, b) => a.d - b.d);
   type Try = { F: [number, number]; u: [number, number]; v: [number, number]; W: number; D: number; foot: [number, number]; front: [number, number]; back: number; kerb: number; d: number };
   const tries: Try[] = [];
+  // Park edges and paths can be made of many short segments; all the nearby ones offer frontage.
+  const nearby = site ? segs : segs.slice(0, SITE_STREETS);
   SITE_SIZES[use].forEach(([W, D], size) => {
-    for (const g of segs.slice(0, SITE_STREETS)) {
+    for (const g of nearby) {
       const n: [number, number] = [-g.u[1], g.u[0]];
       const toward = Math.sign((p.x - g.ax) * n[0] + (p.y - g.ay) * n[1]) || 1;
       const out = Math.abs((p.x - g.ax) * n[0] + (p.y - g.ay) * n[1]);
@@ -638,7 +642,8 @@ function pinnedSite(p: PlacedPin, use: NonNullable<Lot['use']>, c: BuildContext)
         // Set back from the kerb, or standing back where the pin is, with a path out to the street.
         const backs = [g.kerb, g.kerb + 4, g.kerb + 10, Math.max(g.kerb, out - D / 2)];
         for (const back of new Set(backs))
-          for (let o = -reach; o <= reach; o += SITE_STEP) {
+          for (let o = site ? -Math.floor(reach / SITE_STEP) * SITE_STEP : -reach; o <= reach; o += SITE_STEP) {
+            if (site && (g.t + o < 0 || g.t + o > g.len)) continue;
             const foot: [number, number] = [g.ax + g.u[0] * (g.t + o), g.ay + g.u[1] * (g.t + o)];
             const front: [number, number] = [foot[0] + v[0] * back, foot[1] + v[1] * back];
             const mx = front[0] + v[0] * D / 2, my = front[1] + v[1] * D / 2;
@@ -654,12 +659,12 @@ function pinnedSite(p: PlacedPin, use: NonNullable<Lot['use']>, c: BuildContext)
   for (const t of tries) {
     const ring = ccw(rect(t.F, t.u, t.v, t.W, t.D));
     const clear = ccw(grown(t.F, t.u, t.v, t.W, t.D, SITE_CLEAR));
-    if (!c.occ.free(clear) || !c.ground.clear(ring) || !simpleFootprint(ring)) continue;
+    if (!c.occ.free(clear) || !c.ground.clear(ring) || !simpleFootprint(ring) || (site && !site.suitable(ring))) continue;
     // Standing back from the street, it is reached by a path, which must be free too.
     let path: number[] | null = null;
     if (t.back - t.kerb > 2) {
       const lane = ccw(rect([t.front[0] - t.u[0] * 0.75, t.front[1] - t.u[1] * 0.75], t.u, [-t.v[0], -t.v[1]], 1.5, t.back - t.kerb));
-      if (!c.occ.free(lane)) continue;
+      if (!c.occ.free(lane) || (site && !site.suitable(lane))) continue;
       path = [t.front[0], t.front[1], t.foot[0], t.foot[1]];
     }
     const yard = ccw(grown(t.F, t.u, t.v, t.W, t.D, SITE_YARD));
@@ -667,6 +672,16 @@ function pinnedSite(p: PlacedPin, use: NonNullable<Lot['use']>, c: BuildContext)
     return { ring, clear, yard, path, d: Math.hypot(rx - p.x, ry - p.y) };
   }
   return null;
+}
+
+/** Reserve a street-side site and connect its entrance to the pavement. */
+function reserveSite(site: Site, clear: number[], c: BuildContext, town: Town): void {
+  c.occ.take(clear);
+  if (site.path) {
+    const way: Way = { pts: site.path, kind: 'path', cls: 'footway', width: 0 };
+    town.ways.push(way);
+    c.occ.way({ ...way, width: 1.5 }, 0.5);
+  }
 }
 
 /** Put up a pinned landmark on its own site, keeping the ground round it clear of lots and houses; where it stands. */
@@ -677,13 +692,8 @@ function buildSite(site: Site, use: NonNullable<Lot['use']>, c: BuildContext, to
   const seam = (q: number[]) => new Uint8Array(q.length / 2);
   // A churchyard or school ground round it where there is room; else just the ground it needs.
   const yard = (use === 'church' || use === 'school') && occ.free(site.yard) && c.ground.clear(site.yard);
-  occ.take(yard ? site.yard : site.clear);
+  reserveSite(site, yard ? site.yard : site.clear, c, town);
   if (yard) town.landuse.push({ shape: [{ pts: site.yard, seam: seam(site.yard) }], cls: use === 'church' ? 'cemetery' : 'school' });
-  if (site.path) {
-    const way: Way = { pts: site.path, kind: 'path', cls: 'footway', width: 0 };
-    town.ways.push(way);
-    occ.way({ ...way, width: 1.5 }, 0.5);
-  }
   const worship = style.id === 'arid' ? 'mosque' : style.id === 'eastAsian' ? 'temple' : 'church';
   const plan = {
     church: { h: 13 + 4 * r(14092), building: worship, roof: undefined, poi: undefined },
@@ -695,6 +705,98 @@ function buildSite(site: Site, use: NonNullable<Lot['use']>, c: BuildContext, to
   town.tagged.push({ x: cx, y: cy, building: plan.building, roof: plan.roof, from: 'image' });
   if (plan.poi) town.pois.push({ x: cx, y: cy, cls: plan.poi, sub: plan.poi === 'town_hall' ? 'townhall' : plan.poi });
   return [cx, cy];
+}
+
+/** Whether the base and top of the whole landmark print on the same panel. */
+function printableSite(cam: Camera, ring: number[], height: number): boolean {
+  const panel = cam.panelAtGround(ring[0], ring[1]);
+  if (panel < 0) return false;
+  for (let k = 0; k < ring.length; k += 2)
+    if (cam.panelAtGround(ring[k], ring[k + 1]) !== panel || cam.sy(ring[k], ring[k + 1], height) < cam.panels[panel][1]) return false;
+  return true;
+}
+
+/** A basin or plinth fits inside one pedestrian square, apart from paths and other monuments. */
+function monumentInSquare(p: PlacedPin, c: BuildContext, town: Town, visible?: (x: number, y: number) => boolean) {
+  let best: { plaza: number; x: number; y: number } | undefined;
+  let distance = pinReach(c.set.scale);
+  for (const sq of c.plazas) {
+    const outer = sq[0].pts;
+    if (!pointInRing(p.x, p.y, outer) && toRing(p.x, p.y, outer) > distance) continue;
+    const r = bestRect(outer).rect;
+    if (!r || r.w < 8) continue;
+    const plaza = town.plazas.indexOf(sq);
+    // Search out from the click as well as the middle, including small squares with a path across them.
+    for (const [cx, cy] of [[p.x, p.y], [r.cx, r.cy]])
+      for (const dx of [0, -3, 3, -6, 6, -9, 9, -12, 12])
+        for (const dy of [0, -3, 3, -6, 6, -9, 9, -12, 12]) {
+          const x = cx + dx, y = cy + dy, d = Math.hypot(x - p.x, y - p.y);
+          if (d >= distance || c.ground.front(x, y) < 4) continue;
+          const under = c.ground.under(x, y);
+          if (under && under !== 'a square') continue;
+          if (town.squareMonuments?.some(m => m.pin !== p.id && Math.hypot(x - m.x, y - m.y) < 9)) continue;
+          const ring = corners({ ...r, cx: x, cy: y, w: 8, L: 8 });
+          if (!printableSite(c.cam, ring, 7) || !containsSite(sq, ring) || c.ground.crossesStream(ring)) continue;
+          if (visible && !visible(x, y)) continue;
+          best = { plaza, x, y };
+          distance = d;
+        }
+  }
+  return best;
+}
+
+/** After the skyline is known, shift an obscured monument to a visible spot on its own square. */
+export function revealMonuments(town: Town, c: BuildContext, pins: readonly PlacedPin[], set: Settings): void {
+  if (!town.squareMonuments?.length) return;
+  const { cam } = c;
+  const view = streetView(town, { cam, set }, 4);
+  const visible = (x: number, y: number) => [-2, 0, 2].every(d => view(x + cam.cb * d, y - cam.sb * d, 0.5));
+  const pinsById = new Map(pins.map(p => [p.id, p]));
+  town.squareMonuments = town.squareMonuments.map(m => ({ ...m }));
+  for (const m of town.squareMonuments) {
+    if (visible(m.x, m.y)) continue;
+    const pin = pinsById.get(m.pin);
+    if (!pin) continue;
+    const site = monumentInSquare(pin, { ...c, plazas: [town.plazas[m.plaza]] }, town, visible);
+    if (site) { m.x = site.x; m.y = site.y; }
+  }
+}
+
+/** A keep gets its own street frontage; a basin or plinth can make a pocket square if none is available. */
+function placeCatalogueLandmark(p: PlacedPin, kind: 'castle' | 'fountain' | 'statue', c: BuildContext, town: Town, suitable: (ring: number[]) => boolean): boolean {
+  let monument = kind === 'castle' ? undefined : monumentInSquare(p, c, town);
+  if (!monument) {
+    const keep = kind === 'castle';
+    const find = (streets: Way[]) => pinnedSite(p, keep ? 'castle' : 'pocketSquare', c, {
+      streets, suitable: ring => printableSite(c.cam, ring, keep ? 26 : 7) && suitable(ring),
+    });
+    let site = find(town.ways);
+    if (!site) {
+      // A keep or a pocket square may open straight onto a public park, reached on foot across the grass.
+      // The site and any short approach stay on the dry plot outside its boundary.
+      const edges: Way[] = [];
+      for (const park of c.parks) for (const { pts } of park) {
+        if (toRing(p.x, p.y, pts) < pinReach(c.set.scale))
+          edges.push({ pts: [...pts, pts[0], pts[1]], kind: 'path', cls: 'footway', width: 0 });
+      }
+      if (edges.length) site = find(edges);
+    }
+    if (!site) return false;
+    reserveSite(site, site.clear, c, town);
+    const [x, y] = centre(site.ring);
+    const shape = [{ pts: site.ring, seam: new Uint8Array(site.ring.length / 2) }];
+    if (keep) {
+      town.buildings.push({ shape, h: 16, min: 0, castlePin: p.id });
+      town.tagged.push({ x, y, building: 'civic', roof: 'flat', from: 'image' });
+      town.pois.push({ x, y, cls: 'castle', sub: 'castle' });
+      return true;
+    }
+    const plaza = town.plazas.push(shape) - 1;
+    if (town.plazas !== c.plazas) c.plazas.push(shape);
+    monument = { plaza, x, y };
+  }
+  if (kind !== 'castle') (town.squareMonuments ??= []).push({ pin: p.id, kind, ...monument });
+  return true;
 }
 
 /** The lot use each kind of pinned landmark takes. */
@@ -709,7 +811,10 @@ const PINNED_FRONT: Record<NonNullable<Lot['use']>, [number, number]> = { church
  * a school beside each large park in suburbs and rows. A landmark takes a run of neighbouring
  * lots on one side, merged until its frontage is long enough.
  */
-export function landmarks(blocks: Block[], c: BuildContext, town?: Town): void {
+export function landmarks(blocks: Block[], c: BuildContext, town?: Town): string[] {
+  const made: string[] = [];
+  let openGround: ((ring: number[]) => boolean) | undefined;
+  const pinnedLots = new Footprints();
   // Every lot once, with where it is, filed by 50 m cell; `live` holds those not yet merged away.
   type Entry = { b: Block; l: Lot; at: [number, number] };
   // Only lots on the ground that shows: a landmark laid out of sight is no landmark.
@@ -795,6 +900,12 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): void {
     return !!q && simpleFootprint(q.ring) && c.ground.clear(q.ring);
   };
   for (const p of pinsAt(c.pins, 'layout')) {
+    if (town && (p.kind === 'castle' || p.kind === 'fountain' || p.kind === 'statue')) {
+      const clear = openGround ??= siteGround(town, c);
+      const suitable = (ring: number[]) => !pinnedLots.touches(ring) && clear(ring);
+      if (placeCatalogueLandmark(p, p.kind, c, town, suitable)) made.push(p.id);
+      continue;
+    }
     const use = PINNED_USE[p.kind];
     if (!use) continue;
     const d = (x: Entry) => Math.hypot(x.at[0] - p.x, x.at[1] - p.y);
@@ -806,7 +917,9 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): void {
       if (!open(x)) continue;
       const m = run(x.b, x.l, PINNED_FRONT[use][ROWS.has(x.l.label) ? 1 : 0], use, landmarkFits(use));
       if (!m) continue;
-      at = centre(lotRing(m));
+      const ring = lotRing(m);
+      pinnedLots.add(ring);
+      at = centre(ring);
       break;
     }
     if (!at && site && town) at = buildSite(site, use, c, town);
@@ -883,6 +996,7 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): void {
       }
     }
   }
+  return made;
 }
 
 /** A pitch in a park beside a school, square to it either way round, clear of the park's paths and edges, as near the school as it fits; null if none does. */
@@ -892,7 +1006,7 @@ function pitchBy(school: number[], u: [number, number], c: BuildContext): number
   let bestD = Infinity;
   const v: [number, number] = [-u[1], u[0]];
   const fits = (q: number[], park: Shape) => {
-    if (!c.ground.clearOfRecreation(q)) return false;
+    if (!c.ground.clearOfPinnedSites(q)) return false;
     const ring = park[0].pts;
     for (let k = 0; k < 8; k += 2) if (!pointInRing(q[k], q[k + 1], ring) || toRing(q[k], q[k + 1], ring) < 2) return false;
     for (const hole of park.slice(1)) if (pointInRing(hole.pts[0], hole.pts[1], q) || [0, 2, 4, 6].some((k) => pointInRing(q[k], q[k + 1], hole.pts))) return false;

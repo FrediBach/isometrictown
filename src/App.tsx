@@ -295,7 +295,7 @@ export function App() {
   const pic = picture.picture;
   const addPin = image && pic && set.imagePins.length < PINS_MAX
     ? (kind: PinKindId) => {
-      // Start at the selected park or meadow for a matching amenity. Otherwise use the middle
+      // Start at the selected park, meadow or square for a matching amenity. Otherwise use the middle
       // of a visible sheet, even when Fill crops the picture or the wall has a central gap.
       const host = set.imagePins.find(p => p.id === pinId && !p.off && p.kind === PIN_KINDS[kind].host);
       const placed = fitImage(rect, pic.w, pic.h, set.imageFit, set.imageFocus);

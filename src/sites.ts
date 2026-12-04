@@ -463,7 +463,7 @@ export function playgrounds(B: Build, paper: Paper, town: Town, M: Masks): Extra
   if (!detailed && !shows(B.cam, LOD.playground, 4.5)) return { solids: [], draw: () => {} };
   const lines: number[][] = [];
   for (const a of town.landuse) {
-    if (a.cls !== 'playground' || (!detailed && !a.recreationPin) || Math.abs(ringArea(a.shape[0].pts)) < 60) continue;
+    if (a.cls !== 'playground' || (!detailed && !a.sitePin) || Math.abs(ringArea(a.shape[0].pts)) < 60) continue;
     const { rect: r } = bestRect(a.shape[0].pts);
     if (!r || r.w < 6) continue;
     const { ux, uy } = r;
@@ -854,25 +854,41 @@ function imageFountain(B: Build, s: Solid, r: Rect, radius: number, water: { pen
 export function squares(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const solids: Solid[] = [];
   const lines: { pen: number; pts: number[] }[] = [];
-  if (!shows(B.cam, LOD.fountain)) return { solids, draw: () => {} };
-  for (const sq of town.plazas) {
+  const ordinary = shows(B.cam, LOD.fountain);
+  if (!ordinary && !town.squareMonuments?.length) return { solids, draw: () => {} };
+  const sites: { r: Rect; area: number; kind?: 'fountain' | 'statue' }[] = [];
+  for (const [i, sq] of town.plazas.entries()) {
     const outer = sq[0].pts;
+    const pinned = town.squareMonuments?.filter(m => m.plaza === i);
+    if (pinned?.length) {
+      const r = bestRect(outer).rect;
+      if (r) for (const m of pinned) {
+        if (shows(B.cam, LOD.fountain, m.kind === 'fountain' ? 6.8 : 5.95))
+          sites.push({ r: { ...r, cx: m.x, cy: m.y }, area: 0, kind: m.kind });
+      }
+      continue;
+    }
+    if (!ordinary) continue;
     const area = Math.abs(ringArea(outer));
     if (area < 400 || area > 40000) continue;
     // Runway and helipad areas share the list; they keep clear.
     if (town.runways.some((w) => pointInRing(w.pts[0], w.pts[1], outer) || pointInRing(w.pts[w.pts.length - 2], w.pts[w.pts.length - 1], outer))) continue;
     const { rect: r } = bestRect(outer);
-    if (!r || r.w < 14 || !pointInRing(r.cx, r.cy, outer)) continue;
+    if (r && r.w >= 14 && pointInRing(r.cx, r.cy, outer)) sites.push({ r, area });
+  }
+  for (const { r, area, kind } of sites) {
     const [k0, k1] = B.key(r.cx, r.cy);
     const h = (k: number) => hash(k0, k1, B.set.seed, 760 + k);
     const { cx: x, cy: y } = r;
     if (onMask(paper, M.foot, x, y) || onMask(paper, M.water, x, y)) continue;
     const s = newSolid();
-    if (h(0) < 0.6) {
+    if (kind) s.facet = kind;
+    if (kind ? kind === 'fountain' : h(0) < 0.6) {
       // A round basin, a column carrying a bowl, and water falling from it.
-      const R = Math.min(Math.max(2.5, Math.sqrt(area) * (0.05 + h(1) * 0.02)), 7, r.w * 0.2);
+      // Pinned fountains have eight metres kept clear for a basin and its jets.
+      const R = kind ? 3.4 : Math.min(Math.max(2.5, Math.sqrt(area) * (0.05 + h(1) * 0.02)), 7, r.w * 0.2);
       if (B.set.source === 'image') {
-        imageFountain(B, s, r, R, lines);
+        imageFountain(B, s, r, R, kind ? s.lines : lines);
         solids.push(s);
         continue;
       }
@@ -897,9 +913,17 @@ export function squares(B: Build, paper: Paper, town: Town, M: Masks): Extra {
       const plinth = place(x, y, ux, uy, rect(-1.1, 1.1, -1.1, 1.1));
       slab(B, s, plinth, 0, 2.4);
       slab(B, s, place(x, y, ux, uy, rect(-1.3, 1.3, -1.3, 1.3)), 0, 0.4);
-      slab(B, s, place(x, y, ux, uy, rect(-0.3, 0.3, -0.22, 0.22)), 2.4, 4.0);
-      cylinder(B, s, x, y, 0.2, 4.0, 4.4);
-      s.casts.push({ ring: plinth, h: 4.2 });
+      if (kind) {
+        // A full-size public monument: a cloaked figure with one arm raised, high above the plinth.
+        const P = (a: number, b: number, z: number) => [x + a * ux - b * uy, y + a * uy + b * ux, z];
+        extrude(s, P, [[-0.9, 2.4], [0.45, 2.4], [0.75, 4.8], [-0.5, 5.1]], -0.45, 0.45);
+        cylinder(B, s, x, y, 0.5, 5.05, 5.95);
+        s.lines.push({ pen: LINEWORK, pts: [...P(0.45, 0, 4.85), ...P(1.15, 0, 4.4), ...P(1.8, 0, 5.5)] });
+      } else {
+        slab(B, s, place(x, y, ux, uy, rect(-0.3, 0.3, -0.22, 0.22)), 2.4, 4.0);
+        cylinder(B, s, x, y, 0.2, 4.0, 4.4);
+      }
+      s.casts.push({ ring: plinth, h: kind ? 5.95 : 4.2 });
     }
     solids.push(s);
   }

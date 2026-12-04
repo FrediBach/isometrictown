@@ -161,7 +161,8 @@ export function parishChurch(town: Built, { cam, target, style, set, cores }: Pi
 }
 
 /** Reserve small car parks off urban streets, including the bays on both sides of each aisle. */
-export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildContext['vary']): void {
+export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildContext['vary'],
+    placement?: { pins: PlacedPin[]; reach: number; cam: BuildContext['cam'] }): string[] {
   const spaced = catchments();
   const drives: Way[] = [];
   // Narrow paths and rails can pass between the occupancy raster's cell centres.
@@ -174,37 +175,61 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
       if (L > 0) paths.add(corners({ cx: p[i] - dx / 2, cy: p[i + 1] - dy / 2, ux: dx / L, uy: dy / L, L, w: Math.max(2, w.width) }));
     }
   }
+
+  const access = (w: Way) => w.kind === 'road' && !w.bridge && !w.streetTram && w.cls !== 'service';
+  const made: string[] = [];
+  const pins = placement?.pins.filter(p => p.kind === 'parking') ?? [];
+  const suitable = placement && pins.length ? siteGround(town, placement, true) : undefined;
+  const place = (w: Way, x: number, y: number, ux: number, uy: number, pin?: PlacedPin) => {
+    const entry = w.width / 2 + 3, cx = x + ux * (entry + 12), cy = y + uy * (entry + 12);
+    const label = labelAt(z, cx, cy);
+    const allowed = pin ? label && (BUILT.has(label) || label === 'meadow') :
+      label === 'works' || label === 'blocks' || label === 'rows' && w.cls !== 'minor';
+    if (!allowed) return false;
+    const yard = corners({ cx, cy, ux, uy, L: 24, w: 17 });
+    const driveway = corners({ cx: x + ux * entry / 2, cy: y + uy * entry / 2, ux, uy, L: entry, w: 4 });
+    if (pin) {
+      if (!onSheet(placement?.cam, yard) || !suitable?.(yard)) return false;
+    } else if (![0, 2, 4, 6].every(k => labelAt(z, yard[k], yard[k + 1]) === label)) return false;
+    if (!occ.allows(yard, 0) || paths.touches(yard) || paths.touches(driveway) || !spaced('parking', cx, cy, pin ? 0 : 220)) return false;
+    const ax = x + ux * entry, ay = y + uy * entry;
+    drives.push({ kind: 'road', cls: 'service', service: 'driveway', width: 4, pts: [x, y, ax, ay] },
+      { kind: 'road', cls: 'service', service: 'parking_aisle', width: 5, pts: [ax, ay, ax + ux * 24, ay + uy * 24], ...(pin && { parkingPin: pin.id }) });
+    occ.fill([yard]);
+    occ.fill([driveway]);
+    town.landuse.push({ cls: 'parking', shape: [{ pts: yard, seam: new Uint8Array(4) }], ...(pin && { sitePin: pin.id }) });
+    return true;
+  };
+  if (placement) for (const pin of pins) {
+    for (const site of besidePin(town.ways, pin, placement.reach, access, 15)) {
+      const ux = -site.uy * site.side, uy = site.ux * site.side;
+      if (place(site.way, site.mx, site.my, ux, uy, pin)) {
+        made.push(pin.id);
+        break;
+      }
+    }
+  }
   for (const w of town.ways) {
-    if (w.kind !== 'road' || w.bridge || w.streetTram || w.cls === 'service') continue;
+    if (!access(w)) continue;
     walk(w.pts, 12, 45, 12, (x, y, dx, dy) => {
       if (vary(x, y, 14750) >= 0.16) return;
       const side = vary(x, y, 14751) < 0.5 ? -1 : 1;
-      const ux = -dy * side, uy = dx * side;
-      const entry = w.width / 2 + 3, cx = x + ux * (entry + 12), cy = y + uy * (entry + 12);
-      const label = labelAt(z, cx, cy);
-      if (label !== 'works' && label !== 'blocks' && !(label === 'rows' && w.cls !== 'minor')) return;
-      const yard = corners({ cx, cy, ux, uy, L: 24, w: 17 });
-      const driveway = corners({ cx: x + ux * entry / 2, cy: y + uy * entry / 2, ux, uy, L: entry, w: 4 });
-      if (![0, 2, 4, 6].every(k => labelAt(z, yard[k], yard[k + 1]) === label) || !occ.allows(yard, 0) ||
-          paths.touches(yard) || paths.touches(driveway) || !spaced('parking', cx, cy, 220)) return;
-      const ax = x + ux * entry, ay = y + uy * entry;
-      drives.push({ kind: 'road', cls: 'service', service: 'driveway', width: 4, pts: [x, y, ax, ay] },
-        { kind: 'road', cls: 'service', service: 'parking_aisle', width: 5, pts: [ax, ay, ax + ux * 24, ay + uy * 24] });
-      occ.fill([yard]);
-      occ.fill([driveway]);
-      town.landuse.push({ cls: 'parking', shape: [{ pts: yard, seam: new Uint8Array(4) }] });
+      place(w, x, y, -dy * side, dx * side);
     });
   }
   town.ways.push(...drives);
+  return made;
 }
 
 // Half the site's length and breadth in metres, including room beyond the markings.
-const PARK_SITES = {
-  tennis: [13, 7], basketball: [15, 8.5], track: [45, 22], playground: [7, 4],
+const SITE_SIZE = {
+  football: [29, 19], tennis: [13, 7], basketball: [15, 8.5], track: [45, 22], playground: [7, 4], pool: [12.5, 6.25],
+  cemetery: [14, 10],
 } as const;
 
-type ParkSite = keyof typeof PARK_SITES;
+type SiteKind = keyof typeof SITE_SIZE;
 type Site = { x: number; y: number; ux: number; uy: number };
+type Verge = Site & { way: Way; mx: number; my: number; side: number; distance: number };
 type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins'> & Partial<Pick<BuildContext, 'cam'>> & {
   set: Pick<BuildContext['set'], 'likeness'> & Partial<Pick<BuildContext['set'], 'scale' | 'heightScale'>>;
 };
@@ -219,8 +244,8 @@ const WAY_SITES = {
 };
 
 /** Sites along either verge within reach, nearest to the pin first, with room to try further along a long way. */
-function besidePin(ways: Way[], pin: PlacedPin, reach: number, access: (w: Way) => boolean, setback: number): Site[] {
-  const sites: (Site & { distance: number })[] = [];
+function besidePin(ways: Way[], pin: PlacedPin, reach: number, access: (w: Way) => boolean, setback: number): Verge[] {
+  const sites: Verge[] = [];
   for (const w of ways) {
     if (w.bridge || !access(w)) continue;
     const back = w.width / 2 + setback;
@@ -233,7 +258,7 @@ function besidePin(ways: Way[], pin: PlacedPin, reach: number, access: (w: Way) 
       for (const side of [-1, 1]) {
         const x = mx - uy * back * side, y = my + ux * back * side;
         const distance = Math.hypot(x - pin.x, y - pin.y);
-        if (distance < reach) sites.push({ x, y, ux, uy, distance });
+        if (distance < reach) sites.push({ x, y, ux, uy, distance, way: w, mx, my, side });
       }
     });
   }
@@ -250,7 +275,7 @@ function onSheet(cam: AmenityContext['cam'], ring: number[]): boolean {
 }
 
 /** Sites chosen by hand can use a clear neighbourhood lot or meadow as well as a park. */
-function recreationGround(town: Town, { cam, pins }: AmenityContext) {
+export function siteGround(town: Town, { cam, pins }: Pick<AmenityContext, 'cam' | 'pins'>, allowIndustrial = false) {
   const verges = new Footprints();
   for (const w of town.ways) {
     const p = w.pts, width = Math.max(2, w.width);
@@ -262,7 +287,7 @@ function recreationGround(town: Town, { cam, pins }: AmenityContext) {
   }
   const areas = [...town.water, ...town.wood, ...town.plazas, ...town.pools,
     ...town.cover.filter(a => a.cls !== 'meadow').map(a => a.shape),
-    ...town.landuse.filter(a => a.cls !== 'residential').map(a => a.shape)];
+    ...town.landuse.filter(a => a.cls !== 'residential' && !(allowIndustrial && a.cls === 'industrial')).map(a => a.shape)];
   // Land held by another ground pin keeps its use, including fallow parts of fields and meadow.
   if (cam) for (const p of pinsAt(pins, 'zone')) {
     const r = p.sr - p.sf / 2;
@@ -286,21 +311,21 @@ function recreationGround(town: Town, { cam, pins }: AmenityContext) {
 const OPEN_SITE = new Set(['park', 'meadow', 'suburb', 'rows', 'old', 'blocks', 'towers']);
 const SITE_AXES = Array.from({ length: 8 }, (_, i) => ({ ux: Math.cos(i * Math.PI / 8), uy: Math.sin(i * Math.PI / 8) }));
 
-/** Try the pointed-at park first, then other parks, then a clear lot within walking distance. */
-function recreationPin(town: Town, { z, ground, laid, cam }: AmenityContext, pin: PlacedPin, reach: number,
-    grounds: Footprints, suitable: (q: number[]) => boolean): number[] | undefined {
-  const [half, deep] = PARK_SITES[pin.kind as ParkSite];
-  const host = town.green.find(a => inShape(a, pin.x, pin.y));
+/** Look for clear ground within walking distance. Recreation sites favour the park the pin points to. */
+function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pin: PlacedPin, reach: number,
+    grounds: Footprints, suitable: (q: number[]) => boolean, [half, deep]: readonly [number, number]): number[] | undefined {
+  const parks = pin.kind === 'cemetery' ? [] : town.green;
+  const host = parks.find(a => inShape(a, pin.x, pin.y));
   const vicinity = new Index();
   if (host) vicinity.add(0, host[0].pts, Math.hypot(half, deep));
-  const sites = besidePin(town.ways, pin, reach, parkAccess, Math.max(16, deep + 7));
+  const sites: Site[] = besidePin(town.ways, pin, reach, parkAccess, Math.max(16, deep + 7));
   // Sample the whole search circle too. A small park often has no way of its own.
   const step = Math.max(4, Math.min(10, deep), reach / 16);
   sites.push(...openSites(pin, reach, step));
   const candidates = sites.flatMap(s => {
     const label = labelAt(z, s.x, s.y);
     if (!label || !OPEN_SITE.has(label) || ground.front(s.x, s.y) < deep || laid.covers(s.x, s.y)) return [];
-    const park = label === 'park' ? town.green.find(a => inShape(a, s.x, s.y)) : undefined;
+    const park = label === 'park' ? parks.find(a => inShape(a, s.x, s.y)) : undefined;
     const distance = Math.hypot(s.x - pin.x, s.y - pin.y);
     const normal = { ...s, park, distance, rank: park ? park === host ? 0 : 2 : 3 };
     // A court can adjoin a small park even with its centre just outside the grass.
@@ -324,24 +349,27 @@ function recreationPin(town: Town, { z, ground, laid, cam }: AmenityContext, pin
 }
 
 /** Give the shared renderer the site boundary and, for a court, the particular sport it marks. */
-function addRecreation(town: Town, sport: ParkSite, q: number[], x: number, y: number, pin?: string): void {
-  const cls = sport === 'tennis' || sport === 'basketball' ? 'pitch' : sport;
-  town.landuse.push({ cls, shape: [{ pts: q, seam: new Uint8Array(4) }], ...(pin && { recreationPin: pin }) });
-  if (cls === 'pitch') town.pois.push({ x, y, cls, sub: sport });
+function addSite(town: Town, kind: SiteKind, q: number[], x: number, y: number, pin?: string): void {
+  const cls = kind === 'pool' ? 'swimming_pool' : kind === 'football' || kind === 'basketball' || kind === 'tennis' ? 'pitch' : kind;
+  town.landuse.push({ cls, shape: [{ pts: q, seam: new Uint8Array(4) }], ...(pin && { sitePin: pin }) });
+  if (cls === 'pitch') town.pois.push({ x, y, cls, sub: kind });
 }
 
-/** Reserve the requested recreation grounds before ordinary homes take their lots. */
-export function reserveRecreation(town: Town, ctx: AmenityContext, blocks: Block[] = []): string[] {
-  const requested = pinsAt(ctx.pins, 'build').filter(p => p.kind in PARK_SITES);
+/** Reserve the requested sites before ordinary homes take their lots. */
+export function reservePinnedSites(town: Town, ctx: AmenityContext, blocks: Block[] = []): string[] {
+  const requested = pinsAt(ctx.pins, 'build').filter(p => p.kind in SITE_SIZE);
   if (!requested.length) return [];
-  const suitable = recreationGround(town, ctx), grounds = new Footprints(), made = [];
+  const suitable = siteGround(town, ctx), grounds = new Footprints(), made = [];
   const reach = pinReach(ctx.set.scale ?? 0);
   for (const b of town.buildings) grounds.add(b.shape[0].pts);
   for (const b of blocks) for (const l of b.lots) if (l.use) grounds.add(lotRing(l));
   for (const pin of requested) {
-    const q = recreationPin(town, ctx, pin, reach, grounds, suitable);
+    const kind = pin.kind as SiteKind;
+    const fit = (size: readonly [number, number]) => findPinnedSite(town, ctx, pin, reach, grounds, suitable, size);
+    // A small-sided pitch fits between streets where the larger neighbourhood ground cannot.
+    const q = fit(SITE_SIZE[kind]) ?? (kind === 'football' ? fit([21, 14]) : undefined);
     if (!q) continue;
-    addRecreation(town, pin.kind as ParkSite, q, ...centre(q), pin.id);
+    addSite(town, kind, q, ...centre(q), pin.id);
     grounds.add(q);
     made.push(pin.id);
   }
@@ -358,9 +386,9 @@ function parkSites(town: Town, { vary, ground, laid, z }: AmenityContext): void 
     grounds.add(p);
     spaced('recreation', ...centre(p), 0);
   }
-  const place = (sport: ParkSite, cx: number, cy: number, ux: number, uy: number) => {
+  const place = (sport: SiteKind, cx: number, cy: number, ux: number, uy: number) => {
     if (labelAt(z, cx, cy) !== 'park') return false;
-    const [half, deep] = PARK_SITES[sport];
+    const [half, deep] = SITE_SIZE[sport];
     const q = corners({ cx, cy, ux, uy, L: half * 2, w: deep * 2 });
     if (!town.green.some(park => containsSite(park, q)) || ground.crossesStream(q) || grounds.touches(q) || laid.touches(q)) return false;
     // Overlapping discs cover the site without rejecting its own approach path.
@@ -372,7 +400,7 @@ function parkSites(town: Town, { vary, ground, laid, z }: AmenityContext): void 
     }
     if (!spaced('recreation', cx, cy, 140)) return false;
     grounds.add(q);
-    addRecreation(town, sport, q, cx, cy);
+    addSite(town, sport, q, cx, cy);
     return true;
   };
   for (const w of town.ways) {
@@ -386,7 +414,7 @@ function parkSites(town: Town, { vary, ground, laid, z }: AmenityContext): void 
       const sport = roll < 0.28 ? 'tennis' : roll < 0.56 ? 'basketball' : roll < 0.66 ? 'track' : 'playground';
       const first = vary(x, y, 14703) < 0.5 ? -1 : 1;
       for (const side of [first, -first]) {
-        const back = (Math.max(16, PARK_SITES[sport][1] + 7) + w.width / 2) * side;
+        const back = (Math.max(16, SITE_SIZE[sport][1] + 7) + w.width / 2) * side;
         if (place(sport, x - uy * back, y + ux * back, ux, uy)) return;
       }
     });
@@ -394,19 +422,20 @@ function parkSites(town: Town, { vary, ground, laid, z }: AmenityContext): void 
 }
 
 /** Can the viewer see a street-level feature past the buildings in front of it? */
-function streetView(town: Town, { cam, set }: AmenityContext) {
+export function streetView(town: Town, { cam, set }: Pick<AmenityContext, 'cam' | 'set'>, roofAllowance = 0) {
   if (!cam) return () => true;
   const index = new Index(), slope = cam.ca / cam.sa, heightScale = set.heightScale ?? 1;
   town.buildings.forEach((b, i) => {
     if (b.context) return;
-    const p = b.shape[0].pts, back = b.h * heightScale * slope;
+    const p = b.shape[0].pts, back = (b.h * heightScale + roofAllowance) * slope;
     index.add(i, [...p, ...p.map((v, k) => v + back * (k % 2 ? cam.cb : cam.sb))]);
   });
   return (x: number, y: number, height: number, own = -1) => {
     for (const i of index.at(x, y)) {
       const b = town.buildings[i];
-      if (i === own || b.h * heightScale <= height) continue;
-      const back = (b.h * heightScale - height) * slope;
+      const top = b.h * heightScale + roofAllowance;
+      if (i === own || top <= height) continue;
+      const back = (top - height) * slope;
       if (overlapsSite(b.shape, [x, y, x - back * cam.sb, y - back * cam.cb])) return false;
     }
     return true;
@@ -499,11 +528,14 @@ function shoppingStreets(town: Town, ground: BuildContext['ground'], vary: Build
 }
 
 /** Give finished streets shops and stops, and lay out recreation grounds beside paths. */
-export function amenitiesOf(town: Town, ctx: AmenityContext, recreation = reserveRecreation(town, ctx)): string[] {
+export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = reservePinnedSites(town, ctx)): string[] {
   const { vary, ground, laid, z, cores, set } = ctx;
-  const pins = pinsAt(ctx.pins, 'build'), made = [...recreation];
+  const pins = pinsAt(ctx.pins, 'build'), made = [...reservedSites];
   const reach = pinReach(set.scale ?? 0);
-  for (const a of town.landuse) if (a.recreationPin) laid.add(a.shape[0].pts);
+  for (const a of town.landuse) if (a.sitePin) {
+    laid.add(a.shape[0].pts);
+    if (a.cls === 'swimming_pool') town.pools.push(a.shape);
+  }
   parkSites(town, ctx);
   const visible = pins.some(p => p.kind === 'shop' || p.kind in WAY_SITES) ? streetView(town, ctx) : () => true;
   for (const p of pins) if (p.kind === 'shop' && pinShop(town, ctx, p, reach, visible)) made.push(p.id);
@@ -517,7 +549,7 @@ export function amenitiesOf(town: Town, ctx: AmenityContext, recreation = reserv
   for (const p of pins) {
     if (p.kind !== 'bus' && p.kind !== 'fuel' && p.kind !== 'campsite') continue;
     const site = WAY_SITES[p.kind];
-    const sites = besidePin(town.ways, p, reach, site.access, site.setback);
+    const sites: Site[] = besidePin(town.ways, p, reach, site.access, site.setback);
     if (p.kind === 'campsite') {
       sites.push(...openSites(p, reach));
       sites.sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));

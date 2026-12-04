@@ -17,7 +17,7 @@ describe('pins', () => {
     const pins = validPins([
       { id: 'p1', kind: 'worship', x: 0.5, y: 0.5, r: 9, feather: -1, off: false },
       { id: 'p1', kind: 'park', x: 0.2, y: 0.3 },
-      { kind: 'castle', x: 0.5, y: 0.5 },
+      { kind: 'unknown', x: 0.5, y: 0.5 },
       { kind: 'wood', x: 'left', y: 0.5 },
       null,
     ]);

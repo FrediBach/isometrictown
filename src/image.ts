@@ -13,10 +13,10 @@ import { rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
-import { amenitiesOf, parkingSites, reserveRecreation } from './image-amenities';
+import { amenitiesOf, parkingSites, reservePinnedSites } from './image-amenities';
 import { blocksOf, Occupancy, type Block } from './image-blocks';
 import { FloorplanGuides } from './image-floorplans';
-import { buildingsOf, fieldBarns, landmarks, ROW_LOT_MM, type BuildContext, type FrontageLot } from './image-buildings';
+import { buildingsOf, fieldBarns, landmarks, revealMonuments, ROW_LOT_MM, type BuildContext, type FrontageLot } from './image-buildings';
 import { centre, Footprints, Ground, inShape } from './image-check';
 import { tintKey, tintPicture } from './image-tint';
 import { plotDensity } from './image-density';
@@ -139,6 +139,7 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   const scene = { tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: laid.layout.streets, region, style, masks };
   if (tuned) {
     const experiment = imageBuild(laid.layout, scene.target, drawn, cam, note, true, undefined, masks, pins);
+    revealMonuments(experiment.town, laid.layout.context, pins, drawn);
     return { ...scene, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, laid.layout, drawn.scale, experiment.pinsMade) };
   }
   const buildKey = townKey + keyOf(pic, drawn, BUILD_KEYS) + masksKey(drawn.imageMasks, BUILD_KEYS) + pinsKey(drawn.imagePins, 'build');
@@ -148,6 +149,7 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   }
   const town = structuredClone(built.town);
   imageHeights(town, target, cam, drawn, laid.layout.context, masks);
+  revealMonuments(town, laid.layout.context, pins, drawn);
   return { ...scene, blocks: laid.layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, laid.layout, drawn.scale, built.pinsMade) : undefined };
 }
 
@@ -192,7 +194,7 @@ const OCCUPY = 0.75;
  * through has them.
  */
 /** The structure of a town (§4): its ground, streets, blocks and lots with their landmarks, and what laying buildings out on them needs. */
-export type Layout = { town: Town; streets: Graph; blocks: Block[]; context: BuildContext; /** Ids of street pins that got a site. */ pinsMade: string[] };
+export type Layout = { town: Town; streets: Graph; blocks: Block[]; context: BuildContext; /** Ids of pins placed while laying out the town. */ pinsMade: string[] };
 
 /** Lay out a town's structure on a land plan: everything but the buildings and the trees tuning plants. */
 export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Camera, frame: Frame, box: [number, number, number, number], style: Style, note: (text: string) => void = () => {}, masks?: MaskField, pins?: PlacedPin[]): Layout {
@@ -243,7 +245,7 @@ export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Ca
   for (const s of [...town.water, ...streams, ...parks, ...town.wood, ...town.plazas, ...islands]) occ.fill(s.map((r) => r.pts));
   const landings = ferryLandings(town, cam, occ, vary);
   town.ways.push(...landings);
-  parkingSites(town, zones, occ, vary);
+  const carParks = parkingSites(town, zones, occ, vary, pins?.length ? { pins, reach: pinReach(set.scale), cam } : undefined);
   const mmPerMetre = 1000 / set.scale;
   note('Cutting blocks into lots');
   const blocks = blocksOf(st.graph, zones, vary, ROW_LOT_MM / mmPerMetre).filter((b) => !st.roundabouts.some((o) => pointInRing(...centre(b.face), o.pts)));
@@ -256,8 +258,10 @@ export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Ca
     () => buildingsOf(blocks, { ...context, occ: occ.clone(), laid: new Footprints() }).buildings);
   if (town.buildings.length) context.ground = new Ground(town);
   rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, context.ground, occ, vary, pins);
-  landmarks(blocks, context, town);
-  return { town, streets: st.graph, blocks, context, pinsMade: st.pinsMade };
+  const squareCount = town.plazas.length;
+  const monuments = landmarks(blocks, context, town);
+  if (town.plazas.length !== squareCount) context.ground = new Ground(town);
+  return { town, streets: st.graph, blocks, context, pinsMade: [...st.pinsMade, ...carParks, ...monuments] };
 }
 
 /**
@@ -276,10 +280,12 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
     ? floorplans.peak('imageFloorplans') > 0 ? new FloorplanGuides(target, cam, (sx, sy) => floorplans.at('imageFloorplans', sx, sy)) : undefined
     : set.imageFloorplans > 0 ? new FloorplanGuides(target, cam, set.imageFloorplans) : undefined;
   const ctx: BuildContext = { ...layout.context, set, density, guides, pins: pins ?? layout.context.pins, occ: layout.context.occ.clone(), laid: new Footprints() };
-  const recreation = reserveRecreation(town, ctx, blocks);
-  if (recreation.length) {
-    ctx.ground = new Ground(town);
-    for (const a of town.landuse) if (a.recreationPin) ctx.occ.fill([a.shape[0].pts]);
+  const sites = reservePinnedSites(town, ctx, blocks);
+  // Courtyard infill, deeper houses and garden pools also leave the keep's footprint free.
+  const keeps = layout.town.buildings.filter(b => b.castlePin).map(b => b.shape[0].pts);
+  if (sites.length || keeps.length) {
+    ctx.ground = new Ground(town, keeps);
+    for (const a of town.landuse) if (a.sitePin) ctx.occ.fill([a.shape[0].pts]);
   }
   let prediction: Prediction | null = null;
   let tunedFronts: Map<number, FrontageLot> | undefined;
@@ -302,7 +308,7 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   town.pools = built.pools;
   town.landuse.push(...built.landuse);
   fieldBarns(town, ctx);
-  const pinsMade = amenitiesOf(town, ctx, recreation);
+  const pinsMade = amenitiesOf(town, ctx, sites);
   note('Planting trees');
   town.trees = treesOf(blocks, built.landuse.filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   town.density = { built: [], shops: [] };

@@ -7,7 +7,7 @@ import { pointInRing, ringArea, toRing } from './geo';
 import type { Camera } from './camera';
 import type { Block } from './image-blocks';
 import { centre, inShape, type Footprints, type Ground } from './image-check';
-import type { PlacedPin } from './image-pins';
+import { PIN_KINDS, type PlacedPin } from './image-pins';
 import { LABELS, type Label } from './image-tone';
 import { maskOf, shapesOf, waterOf } from './image-water';
 import { chamferDistance, type Zones } from './image-zones';
@@ -21,41 +21,80 @@ type GroundPins = { cam: Pick<Camera, 'sx' | 'sy'>; pins?: readonly PlacedPin[] 
 /** The open land of a land plan, each kind from its zones' outline. */
 export type Land = { water: Shape[]; waterCls: string[]; plazas: Shape[]; parks: Shape[]; wood: Shape[]; fields: Shape[]; allotments: Shape[]; cover: Area[]; landuse: Area[] };
 
-/** Meadow changes to marsh at a water margin and to scrub at the edge of a wood. */
+/** The covers held by meadow, marsh, scrub and rock pins, each as a mask on the land plan. */
+function meadowClaims(z: Zones, grass: Uint8Array, placement?: GroundPins): Map<string, Uint8Array> {
+  const masks = new Map<string, Uint8Array>();
+  if (!placement?.pins?.length) return masks;
+  type Claim = { pin: PlacedPin; mask: Uint8Array };
+  const claims: Claim[] = [], centres = new Map<number, Claim>();
+  for (const p of placement.pins) {
+    const { zone, cover } = PIN_KINDS[p.kind];
+    if (zone !== 'meadow' || !cover) continue;
+    let mask = masks.get(cover);
+    if (!mask) {
+      mask = new Uint8Array(grass.length);
+      masks.set(cover, mask);
+    }
+    const claim = { pin: p, mask };
+    claims.push(claim);
+    const i = Math.floor((p.x - z.x0) / z.cell), j = Math.floor((p.y - z.y0) / z.cell);
+    if (i >= 0 && i < z.W && j >= 0 && j < z.H) centres.set(z.sp[j * z.W + i], claim);
+  }
+  if (!claims.length) return masks;
+  for (let k = 0; k < grass.length; k++) {
+    if (!grass[k]) continue;
+    // As in zoning, the centre superpixel is held even for a small or softly feathered pin.
+    let claim = centres.get(z.sp[k]);
+    if (!claim) {
+      const x = z.x0 + (k % z.W + 0.5) * z.cell, y = z.y0 + (Math.floor(k / z.W) + 0.5) * z.cell;
+      const sx = placement.cam.sx(x, y), sy = placement.cam.sy(x, y, 0);
+      for (const candidate of claims) {
+        const p = candidate.pin;
+        const inset = p.sr - Math.hypot(sx - p.sx, sy - p.sy);
+        if (inset >= p.sf / 2) claim = candidate;
+        else if (p.kind !== 'meadow' && inset > -p.sf / 2) {
+          // In the soft edge the denser patches of the image keep more of the requested texture.
+          const t = 0.5 + inset / p.sf;
+          if (t * t * (3 - 2 * t) > 1 - z.level[k]) claim = candidate;
+        }
+      }
+    }
+    if (claim) {
+      claim.mask[k] = 1;
+      if (claim.pin.kind !== 'meadow') grass[k] = 0;
+    }
+  }
+  return masks;
+}
+
+/** Meadow changes to marsh at a water margin and to scrub at a wood, with hand-placed patches kept. */
 function meadowCover(z: Zones, placement?: GroundPins): Area[] {
   const grass = maskOf(z, ['meadow']);
   if (!grass.includes(1)) return [];
   const cover: Area[] = [];
-  const pins = placement?.pins?.filter(p => p.kind === 'meadow') ?? [];
-  const centres = new Set<number>();
-  for (const p of pins) {
-    const i = Math.floor((p.x - z.x0) / z.cell), j = Math.floor((p.y - z.y0) / z.cell);
-    if (i >= 0 && i < z.W && j >= 0 && j < z.H) centres.add(z.sp[j * z.W + i]);
-  }
-  const held = (k: number) => {
-    // Keep the same firm core and centre superpixel as zoning. Shore and wood fringes can enter the soft edge.
-    if (centres.has(z.sp[k])) return true;
-    if (!pins.length || !placement) return false;
-    const x = z.x0 + (k % z.W + 0.5) * z.cell, y = z.y0 + (Math.floor(k / z.W) + 0.5) * z.cell;
-    const sx = placement.cam.sx(x, y), sy = placement.cam.sy(x, y, 0);
-    return pins.some(p => Math.hypot(sx - p.sx, sy - p.sy) <= p.sr - p.sf / 2);
-  };
+  const claims = meadowClaims(z, grass, placement);
+  const kept = claims.get('meadow');
   // The wetter ground takes precedence where a wood runs down to the shore.
   for (const [edge, cls, width] of [['water', 'wetland', 30], ['wood', 'scrub', 24]] as const) {
     const source = LABELS.indexOf(edge);
-    if (!z.label.includes(source)) continue;
-    const distance = Float32Array.from(z.label, l => l === source ? 0 : Infinity);
-    chamferDistance(distance, z.W, z.H, grass);
-    const fringe = new Uint8Array(grass.length);
-    for (let i = 0; i < fringe.length; i++) {
-      // Denser meadow gives the transition a wider strip, in metres at every scale.
-      if (grass[i] && distance[i] * z.cell <= width * (0.65 + 0.7 * z.level[i]) && !(pins.length && held(i))) {
-        fringe[i] = 1;
-        grass[i] = 0;
+    const pinned = claims.get(cls);
+    const natural = z.label.includes(source);
+    if (!pinned && !natural) continue;
+    const fringe = pinned ?? new Uint8Array(grass.length);
+    if (natural) {
+      const distance = Float32Array.from(z.label, l => l === source ? 0 : Infinity);
+      chamferDistance(distance, z.W, z.H, grass);
+      for (let k = 0; k < fringe.length; k++) {
+        if (grass[k] && !kept?.[k] && distance[k] * z.cell <= width * (0.65 + 0.7 * z.level[k])) {
+          fringe[k] = 1;
+          grass[k] = 0;
+        }
       }
     }
-    if (fringe.includes(1)) for (const shape of shapesOf(fringe, z, 4)) cover.push({ shape, cls });
+    for (const shape of shapesOf(fringe, z, 4)) cover.push({ shape, cls });
   }
+  const rock = claims.get('rock');
+  if (rock) for (const shape of shapesOf(rock, z, 4)) cover.push({ shape, cls: 'rock' });
   for (const shape of shapesOf(grass, z, 4)) cover.push({ shape, cls: 'meadow' });
   return cover;
 }

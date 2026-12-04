@@ -24,9 +24,9 @@ export type PinKind = {
   /** Ground kinds: the zone label the ground under the circle takes. */
   zone?: Label;
   /** The land cover that must remain at the centre after the zone is divided into parcels and fringes. */
-  cover?: 'beach' | 'meadow' | 'orchard' | 'vineyard';
+  cover?: 'beach' | 'meadow' | 'wetland' | 'scrub' | 'rock' | 'orchard' | 'vineyard';
   /** A selected ground pin where a new pin of this kind starts. */
-  host?: 'park' | 'meadow';
+  host?: 'park' | 'meadow' | 'square';
   /** What the panel says it does. */
   note: string;
   /** Where to move a point pin that could not find a site. */
@@ -39,6 +39,11 @@ export type PinKindId = keyof typeof kinds;
 const CROP_HINT = 'Try a larger circle or a different field. When two crops claim the same parcel, the later pin chooses its crop.';
 
 const kinds = {
+  castle: { label: 'Castle keep', entry: 'castles', stage: 'layout', note: 'A freestanding keep with battlements on a dry plot.', hint: 'Try open ground beside a street, path or park.' },
+  fountain: { label: 'Fountain', entry: 'fountains', stage: 'layout', host: 'square', note: 'A fountain on a square. Select a square pin first to place it there, or choose a site for a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
+  statue: { label: 'Statue', entry: 'fountains', stage: 'layout', host: 'square', note: 'A statue on a plinth. It can stand on the selected square or on a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
+  parking: { label: 'Car park', entry: 'parking', stage: 'layout', note: 'An off-street car park with a marked row of bays and an access aisle.', hint: 'Try a street with enough dry ground alongside for the bays.' },
+  cemetery: { label: 'Cemetery', entry: 'cemeteries', stage: 'build', note: 'A burial ground with rows of headstones on a clear plot.', hint: 'Try open ground between streets.' },
   worship: { label: 'Place of worship', entry: 'kind-worship', stage: 'layout', note: 'A church, mosque or temple, as the style has it, on the lot nearest the pin, or on a site of its own beside the nearest street, with a churchyard where there is room.' },
   townhall: { label: 'Town hall', entry: 'town-hall-flags', stage: 'layout', note: 'The town hall, flag and all, on a site of its own beside the street nearest the pin. It takes the place of the one the town would put on its largest square.' },
   school: { label: 'School', entry: 'kind-civic', stage: 'layout', note: 'A school hall on the lot nearest the pin, or on a site of its own beside the nearest street, with a pitch in the park beside it if there is one.' },
@@ -52,9 +57,11 @@ const kinds = {
   fuel: { label: 'Petrol station', entry: 'fuel', stage: 'build', note: 'A filling station beside a street, with a canopy over the pumps.', hint: 'Try a street with room beside it for a forecourt.' },
   campsite: { label: 'Campsite', entry: 'campsites', stage: 'build', host: 'meadow', note: 'Camping pitches on open meadow. Select a meadow pin first to put the campsite there.', hint: 'Move the pin to open meadow, or place a meadow pin and add the campsite there.' },
   playground: { label: 'Playground', entry: 'playgrounds', stage: 'build', host: 'park', note: 'A swing and slide in a park or on a small plot nearby.', hint: 'Try a clear patch of dry land.' },
+  football: { label: 'Football pitch', entry: 'pitches', stage: 'build', host: 'park', note: 'A neighbourhood football pitch with a centre circle, penalty areas and goals. A smaller pitch fits where space is tight. Select a park pin first to put the pitch there.', hint: 'Try a park or open plot with room for at least a 42 × 28 m pitch.' },
   tennis: { label: 'Tennis court', entry: 'pitches', stage: 'build', host: 'park', note: 'A marked tennis court with a net. Select a park pin first to put the court there.', hint: 'Try dry ground with room for a 26 × 14 m court between streets.' },
   basketball: { label: 'Basketball court', entry: 'pitches', stage: 'build', host: 'park', note: 'A marked basketball court with hoops. Select a park pin first to put the court there.', hint: 'Try dry ground with room for a 30 × 17 m court between streets.' },
   track: { label: 'Running track', entry: 'pitches', stage: 'build', host: 'park', note: 'An oval running track in a park or on a large open plot.', hint: 'Try a broad stretch of dry land with room for the 90 × 44 m track.' },
+  pool: { label: 'Swimming pool', entry: 'pools', stage: 'build', host: 'park', note: 'A 25 m outdoor swimming pool with an outlined rim and water hatching. Select a park pin first to put the pool there.', hint: 'Try dry land with room for the 25 × 12.5 m pool between paths or streets.' },
   park: { label: 'Park', entry: 'parks', stage: 'zone', zone: 'park', note: 'The ground under the circle becomes park, following the picture’s edges.' },
   wood: { label: 'Wood', entry: 'woods', stage: 'zone', zone: 'wood', note: 'The ground under the circle becomes woodland.' },
   water: { label: 'Pond or lake', entry: 'waves', stage: 'zone', zone: 'water', note: 'The ground under the circle becomes open water, with a shore round it.' },
@@ -63,6 +70,9 @@ const kinds = {
   orchard: { label: 'Orchard', entry: 'orchards', stage: 'zone', zone: 'field', cover: 'orchard', note: 'The farm parcels under the circle grow rows of fruit trees. At smaller scales the rows show as dots.', hint: CROP_HINT },
   vineyard: { label: 'Vineyard', entry: 'vineyards', stage: 'zone', zone: 'field', cover: 'vineyard', note: 'Rows of vines follow the farm parcels under the circle.', hint: CROP_HINT },
   meadow: { label: 'Meadow', entry: 'meadows', stage: 'zone', zone: 'meadow', cover: 'meadow', note: 'The circle sets aside meadow, with grass tufts in the open ground.' },
+  marsh: { label: 'Marsh', entry: 'marsh', stage: 'zone', zone: 'meadow', cover: 'wetland', note: 'The circle sets aside wetland, drawn with water dashes and tufts of grass.' },
+  scrub: { label: 'Scrub', entry: 'scrub', stage: 'zone', zone: 'meadow', cover: 'scrub', note: 'The open ground under the circle grows low bushes.' },
+  rock: { label: 'Rock and scree', entry: 'rock', stage: 'zone', zone: 'meadow', cover: 'rock', note: 'The circle exposes a patch of stone, drawn with boulders and scree.' },
   sand: { label: 'Sandy beach', entry: 'sand', stage: 'zone', zone: 'sand', cover: 'beach', note: 'The ground under the circle becomes a stretch of sand.' },
   allotments: { label: 'Allotments', entry: 'allotments', stage: 'zone', zone: 'allot', note: 'The ground under the circle becomes allotment gardens.' },
 } satisfies Record<string, PinKind>;
@@ -72,10 +82,10 @@ export const PIN_KIND_IDS = Object.keys(PIN_KINDS) as PinKindId[];
 
 /** The groups the panel lists the kinds in. */
 export const PIN_GROUPS: { caption: string; kinds: PinKindId[] }[] = [
-  { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire'] },
-  { caption: 'Streets and shops', kinds: ['roundabout', 'signals', 'crossing', 'bus', 'fuel', 'shop'] },
-  { caption: 'Recreation', kinds: ['playground', 'tennis', 'basketball', 'track', 'campsite'] },
-  { caption: 'Ground', kinds: ['park', 'wood', 'water', 'sand', 'square', 'meadow', 'field', 'orchard', 'vineyard', 'allotments'] },
+  { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire', 'castle', 'fountain', 'statue', 'cemetery'] },
+  { caption: 'Streets and shops', kinds: ['roundabout', 'signals', 'crossing', 'bus', 'fuel', 'parking', 'shop'] },
+  { caption: 'Recreation', kinds: ['playground', 'football', 'tennis', 'basketball', 'track', 'pool', 'campsite'] },
+  { caption: 'Ground', kinds: ['park', 'wood', 'water', 'sand', 'square', 'meadow', 'marsh', 'scrub', 'rock', 'field', 'orchard', 'vineyard', 'allotments'] },
 ];
 
 /** A pin on the picture. */

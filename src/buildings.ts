@@ -457,7 +457,8 @@ function flat(B: Build, b: Building, rings: WallRing[], info: Info | undefined, 
   prism(B, rings, z0, H, { roof: true, windows: true, pen: LINEWORK, ...fronts(info), shop: z0 === 0 ? shopSide(info) : undefined }, solid);
   solid.casts.push({ ring: rings[0].pts, h: H });
   // Too small to tell merlon from gap, battlements close up into a black band: a parapet reads better.
-  if (info?.castle && set.details && B.cam.within('details', () => shows(B.cam, LOD.battlements, 0.7))) battlements(B, rings[0], b.shape.slice(1), H, out);
+  const merlon = b.castlePin ? 1.8 : 0.7;
+  if (info?.castle && set.details && B.cam.within('details', () => shows(B.cam, LOD.battlements, merlon))) battlements(B, rings[0], b.shape.slice(1), H, out, merlon);
   else if ((info?.parapet || info?.castle) && set.details) parapet(B, rings, H, solid);
   const pad = !!info?.hospital && set.details && helipad(B, b, H, solid);
   const area = Math.abs(ringArea(rings[0].pts));
@@ -663,11 +664,11 @@ function body(B: Build, b: Building): Solid[] {
 }
 
 /** Battlements along a castle's outer walls, and pointed turrets at its corners. */
-function battlements(B: Build, ring: WallRing, holes: Ring[], z: number, out: Solid[]): void {
-  return tagLines(B, 'details', out, () => battlementsLines(B, ring, holes, z, out), 'battlements');
+function battlements(B: Build, ring: WallRing, holes: Ring[], z: number, out: Solid[], merlon: number): void {
+  return tagLines(B, 'details', out, () => battlementsLines(B, ring, holes, z, out, merlon), 'battlements');
 }
 
-function battlementsLines(B: Build, ring: WallRing, holes: Ring[], z: number, out: Solid[]): void {
+function battlementsLines(B: Build, ring: WallRing, holes: Ring[], z: number, out: Solid[], merlon: number): void {
   const s = newSolid();
   const p = ring.pts;
   const n = p.length / 2;
@@ -683,11 +684,11 @@ function battlementsLines(B: Build, ring: WallRing, holes: Ring[], z: number, ou
     // Inward, for counter-clockwise rings.
     const nx = -uy * 0.5;
     const ny = ux * 0.5;
-    for (let t = 0.35; t + 0.7 <= len - 0.2; t += 1.4) {
+    for (let t = merlon / 2; t + merlon <= len - 0.2; t += 2 * merlon) {
       const x0 = ax + ux * t;
       const y0 = ay + uy * t;
-      const x1 = x0 + ux * 0.7;
-      const y1 = y0 + uy * 0.7;
+      const x1 = x0 + ux * merlon;
+      const y1 = y0 + uy * merlon;
       prism(B, [{ pts: [x0, y0, x1, y1, x1 + nx, y1 + ny, x0 + nx, y0 + ny], seam: new Uint8Array(4) }], z, z + 0.9, { roof: true, windows: false, pen: LINEWORK }, s);
     }
   }

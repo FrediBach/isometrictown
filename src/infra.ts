@@ -958,9 +958,9 @@ export function markings(B: Build, paper: Paper, ways: Way[], M: Masks, controls
 /** Bays either side of parking aisles: painted lines, and cars in most of them. */
 export function parking(B: Build, paper: Paper, ways: Way[], M: Masks): Extra {
   const { set, cam } = B;
-  type Bay = { x: number; y: number; ux: number; uy: number; nx: number; ny: number; v0: number };
+  type Bay = { x: number; y: number; ux: number; uy: number; nx: number; ny: number; v0: number; width: number; marked: boolean };
   const bays: Bay[] = [];
-  const W = 2.6;
+  const standard = shows(cam, LOD.parkingBay);
   const D = 5;
   const clear = (x: number, y: number) => {
     const sx = cam.sx(x, y);
@@ -969,6 +969,10 @@ export function parking(B: Build, paper: Paper, ways: Way[], M: Masks): Extra {
   };
   for (const w of ways) {
     if (w.kind !== 'road' || w.service !== 'parking_aisle') continue;
+    // Use wide bays in a requested car park when the usual spaces run together on paper.
+    const wide = !!w.parkingPin && !standard;
+    const W = wide ? 3.6 : 2.6;
+    const marked = standard || wide && shows(cam, LOD.parkingBay, W);
     const hw = w.width / 2 + 0.2;
     for (const side of [1, -1]) {
       walk(w.pts, 3, W, 3, (x, y, ux, uy) => {
@@ -977,7 +981,7 @@ export function parking(B: Build, paper: Paper, ways: Way[], M: Masks): Extra {
         const cx = x + ux * (W / 2) + nx * (hw + D / 2);
         const cy = y + uy * (W / 2) + ny * (hw + D / 2);
         if (!clear(cx, cy) || !clear(cx + nx * (D / 2 - 0.3), cy + ny * (D / 2 - 0.3))) return;
-        bays.push({ x, y, ux, uy, nx, ny, v0: hw });
+        bays.push({ x, y, ux, uy, nx, ny, v0: hw, width: W, marked });
       });
     }
   }
@@ -986,8 +990,8 @@ export function parking(B: Build, paper: Paper, ways: Way[], M: Masks): Extra {
   const full = Math.min(0.6, set.cars * 1.4) * (cam.s >= 1 ? 1 : cam.s >= 0.5 ? 0.5 : 0.25);
   if (set.cars > 0)
     for (const b of bays) {
-      const cx = b.x + b.ux * (W / 2) + b.nx * (b.v0 + D / 2);
-      const cy = b.y + b.uy * (W / 2) + b.ny * (b.v0 + D / 2);
+      const cx = b.x + b.ux * (b.width / 2) + b.nx * (b.v0 + D / 2);
+      const cy = b.y + b.uy * (b.width / 2) + b.ny * (b.v0 + D / 2);
       const [k0, k1] = B.key(cx, cy);
       if (hash(k0, k1, set.seed, 440) >= full || !showsAt(cam, LOD.car, 4.4, [k0, k1], set.seed, 9104)) continue;
       const fate = parkedCar(B, cx, cy);
@@ -1001,16 +1005,18 @@ export function parking(B: Build, paper: Paper, ways: Way[], M: Masks): Extra {
   return {
     solids,
     draw: () => {
-      if (!set.markings || !shows(cam, LOD.parkingBay)) return;
+      if (!set.markings) return;
       const test: Test = (x, y, d) => !paper.on(M.foot, x, y) && paper.seen(x, y, d);
-      for (const b of bays)
-        for (const u of [0, W]) {
+      for (const b of bays) {
+        if (!b.marked) continue;
+        for (const u of [0, b.width]) {
           const x = b.x + b.ux * u;
           const y = b.y + b.uy * u;
           if (set.abandon > 0 && left(B, 'paint', x, y, 9810, 0.7)) continue;
           groundSeg(paper, LINEWORK, x + b.nx * b.v0, y + b.ny * b.v0, x + b.nx * (b.v0 + D), y + b.ny * (b.v0 + D), test);
           paper.end();
         }
+      }
     },
   };
 }

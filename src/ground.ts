@@ -120,7 +120,7 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
   const sporty = town.landuse.filter((a) => a.cls === 'pitch' || a.cls === 'track');
   const centres = sporty.map((a) => bestRect(a.shape[0].pts).rect);
   for (const a of town.landuse) {
-    if (a.cls === 'playground' && a.recreationPin) {
+    if (a.cls === 'playground' && a.sitePin) {
       // Keep the trees and grass hatch off the play surface, as on the hard courts.
       paper.fillMask(G.land, a.shape.map(r => r.pts), COURT);
       continue;
@@ -134,7 +134,7 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
       // Keep the working yard clear of the surrounding garden or field texture.
       paper.fillMask(G.land, rings, 0);
       paper.fillMask(G.farms, rings, 0);
-    } else if (a.cls === 'cemetery' && shows(B.cam, LOD.cemetery)) {
+    } else if (a.cls === 'cemetery' && shows(B.cam, LOD.cemetery, a.sitePin ? 3.6 : LOD.cemetery.m)) {
       paper.fillMask(G.land, rings, CEMETERY);
       G.cemeteries.push({ shape: a.shape, rect });
     } else if ((a.cls === 'pitch' || a.cls === 'track') && shows(B.cam, LOD.pitch, rect.L)) {
@@ -753,9 +753,11 @@ function cemetery(B: Build, paper: Paper, M: Masks, G: Ground, shape: Shape, r: 
   const wide = Math.abs(ux * cam.cb - uy * cam.sb) >= Math.abs(-uy * cam.cb - ux * cam.sb);
   const fx = wide ? ux : -uy;
   const fy = wide ? uy : ux;
-  rows(shape, r, 3.6, (ax, ay, bx, by) => {
+  // Show a few larger family monuments in the pinned burial ground when individual graves merge.
+  const monuments = !shows(cam, LOD.cemetery);
+  rows(shape, r, monuments ? 5.4 : 3.6, (ax, ay, bx, by) => {
     const len = Math.hypot(bx - ax, by - ay);
-    for (let t = 1.6; t < len - 1.4; t += 2.4) {
+    for (let t = 1.6; t < len - 1.4; t += monuments ? 4.8 : 2.4) {
       const x = ax + ux * t;
       const y = ay + uy * t;
       const sx = cam.sx(x, y);
@@ -764,12 +766,12 @@ function cemetery(B: Build, paper: Paper, M: Masks, G: Ground, shape: Shape, r: 
       const [k0, k1] = B.key(x, y);
       const h = (salt: number) => hash(k0, k1, set.seed, 80 + salt);
       if (h(0) < 0.3) continue;
-      if (crosses && h(1) < 0.3) {
+      if (crosses && !monuments && h(1) < 0.3) {
         paper.line3(LINEWORK, [x, y, 0, x, y, 1.1], test);
         paper.line3(LINEWORK, [x - fx * 0.3, y - fy * 0.3, 0.78, x + fx * 0.3, y + fy * 0.3, 0.78], test);
       } else {
-        const a = 0.4;
-        const top = 0.5 + h(2) * 0.2;
+        const a = monuments ? 0.85 : 0.4;
+        const top = (monuments ? 1.2 : 0.5) + h(2) * 0.2;
         const P = (o: number, z: number) => [x + fx * o, y + fy * o, z];
         paper.line3(LINEWORK, [...P(-a, 0), ...P(-a, top), ...P(-a * 0.55, top + 0.15), ...P(a * 0.55, top + 0.15), ...P(a, top), ...P(a, 0)], test);
       }

@@ -13,9 +13,9 @@ export type Shape = Ring[];
 /**
  * `guess` marks a building whose height is OpenMapTiles' 5 m default, i.e. the map gives none.
  * `context` marks one loaded only so that its neighbours are classified as they would be from
- * any view; `render()` drops these once buildings are classified.
+ * any view; `render()` drops these once buildings are classified. A keep placed by hand records its `castlePin`.
  */
-export type Building = { shape: Shape; h: number; min: number; guess?: boolean; context?: boolean; info?: Info };
+export type Building = { shape: Shape; h: number; min: number; guess?: boolean; context?: boolean; info?: Info; castlePin?: string };
 /**
  * Building tags from OpenStreetMap, at the building's centre. Image mode gives the same evidence
  * for the buildings it lays out, marked `from: 'image'` so they don't count as OSM tags.
@@ -30,7 +30,11 @@ export type Controls = {
   crossings: { x: number; y: number; kind: 'zebra' | 'signals'; pinned?: true }[];
 };
 /** `sub` is the OpenMapTiles subclass (tram, narrow_gauge, steps…), `service` the kind of service road (parking_aisle, driveway…). `streetTram` marks a shared tram corridor on both road and rail. */
-export type Way = { pts: number[]; kind: WayKind; width: number; cls: string; sub?: string; service?: string; unpaved?: boolean; bridge?: boolean; oneway?: 1 | -1; streetTram?: boolean };
+export type Way = {
+  pts: number[]; kind: WayKind; width: number; cls: string; sub?: string; service?: string; unpaved?: boolean; bridge?: boolean; oneway?: 1 | -1; streetTram?: boolean;
+  /** The image pin that laid this aisle and its marked bays. */
+  parkingPin?: string;
+};
 /** A cable car, gondola, chair lift or drag lift. */
 export type Lift = { pts: number[]; cls: string };
 /** A point of interest, e.g. a place of worship with its religion as `sub`. */
@@ -47,8 +51,8 @@ export type Area = {
   cls: string;
   /** Fruit trees explicitly planted on this parcel by an image pin. */
   pinnedOrchard?: boolean;
-  /** The image pin reserving this court, track or playground. */
-  recreationPin?: string;
+  /** The image pin that reserved this site before the neighbouring buildings went up. */
+  sitePin?: string;
   /** Road or track serving an image-mode quarry, in local metres. */
   quarryAccess?: [number, number];
 };
@@ -72,6 +76,8 @@ export type Town = {
   green: Shape[];
   wood: Shape[];
   plazas: Shape[];
+  /** Monuments placed by hand in pedestrian squares. The index is into plazas. */
+  squareMonuments?: { pin: string; kind: 'fountain' | 'statue'; plaza: number; x: number; y: number }[];
   ways: Way[];
   pois: Poi[];
   /** House-number points as flat [x, y, ...]. */

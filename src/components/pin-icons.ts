@@ -1,13 +1,21 @@
 import {
-  BusFrontIcon, ChurchIcon, CircleDotIcon, CitrusIcon, EllipsisVerticalIcon, FlameIcon, Flower2Icon,
-  FootprintsIcon, FuelIcon, GrapeIcon, Grid2x2Icon, HospitalIcon, LandmarkIcon, RefreshCcwIcon,
-  RouteIcon, SchoolIcon, SproutIcon, StoreIcon, TentIcon, ToyBrickIcon, TreePineIcon, TreesIcon,
-  UmbrellaIcon, VolleyballIcon, WavesIcon, WheatIcon,
+  AmphoraIcon, BusFrontIcon, CastleIcon, ChurchIcon, CircleDotIcon, CitrusIcon, CrossIcon, DropletIcon, DropletsIcon, EllipsisVerticalIcon, FlameIcon, Flower2Icon,
+  FootprintsIcon, FuelIcon, GoalIcon, GrapeIcon, Grid2x2Icon, HospitalIcon, LandmarkIcon, RefreshCcwIcon,
+  MountainIcon, RouteIcon, SchoolIcon, ShrubIcon, SproutIcon, SquareParkingIcon, StoreIcon, TentIcon, ToyBrickIcon, TreePineIcon, TreesIcon,
+  UmbrellaIcon, VolleyballIcon, WavesIcon, WavesLadderIcon, WheatIcon,
 } from 'lucide-react';
 import type { PinKindId } from '../image-pins';
 
 /** The symbol each kind of pin shows in the panel and over the preview. */
 export const PIN_ICONS: Record<PinKindId, typeof ChurchIcon> = {
+  castle: CastleIcon,
+  fountain: DropletsIcon,
+  statue: AmphoraIcon,
+  cemetery: CrossIcon,
+  parking: SquareParkingIcon,
+  marsh: DropletIcon,
+  scrub: ShrubIcon,
+  rock: MountainIcon,
   worship: ChurchIcon,
   townhall: LandmarkIcon,
   school: SchoolIcon,
@@ -20,9 +28,11 @@ export const PIN_ICONS: Record<PinKindId, typeof ChurchIcon> = {
   fuel: FuelIcon,
   shop: StoreIcon,
   playground: ToyBrickIcon,
+  football: GoalIcon,
   tennis: CircleDotIcon,
   basketball: VolleyballIcon,
   track: RouteIcon,
+  pool: WavesLadderIcon,
   campsite: TentIcon,
   park: TreesIcon,
   wood: TreePineIcon,
