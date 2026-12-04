@@ -270,3 +270,78 @@ export function crossingsOf(ways: Way[], signals: number[], roundabouts: Roundab
   }
   return out;
 }
+
+/** A crossing people need stands within this far of where they need it, m, and keeps this clear of others and of a street's ends. */
+const NEED_REACH = 30;
+const NEED_APART = 30;
+const NEED_END = 12;
+
+/**
+ * Crossings where people come and go (§7.5 of docs/plans/image-auto-placement.md): at a school's
+ * gate, beside a bus stop. Each is put on the nearest street within reach, clear of its ends, where
+ * no crossing is near already, and added to the crossings the street plan has.
+ */
+export function crossingsAt(ways: readonly Way[], crossings: Controls['crossings'], wants: readonly (readonly [number, number])[], onSheet: (x: number, y: number) => boolean = () => true): Controls['crossings'] {
+  const out = [...crossings];
+  for (const [px, py] of wants) {
+    let best: [number, number] | undefined, bd = NEED_REACH;
+    for (const w of ways) {
+      if (w.kind !== 'road' || w.bridge || w.cls === 'service' || w.sub === 'pedestrian') continue;
+      const p = w.pts;
+      let along = 0;
+      const L = p.reduce((a, _v, k) => (k >= 2 && k % 2 === 0 ? a + Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]) : a), 0);
+      for (let k = 2; k < p.length; k += 2) {
+        const ax = p[k - 2], ay = p[k - 1], dx = p[k] - ax, dy = p[k + 1] - ay, l = Math.hypot(dx, dy);
+        if (l < 1e-6) continue;
+        const t = Math.max(0, Math.min(l, ((px - ax) * dx + (py - ay) * dy) / l));
+        const x = ax + (dx * t) / l, y = ay + (dy * t) / l, d = Math.hypot(x - px, y - py);
+        if (d < bd && along + t >= NEED_END && along + t <= L - NEED_END) {
+          bd = d;
+          best = [x, y];
+        }
+        along += l;
+      }
+    }
+    if (!best || !onSheet(...best) || out.some((c) => Math.hypot(c.x - best![0], c.y - best![1]) < NEED_APART)) continue;
+    out.push({ x: best[0], y: best[1], kind: 'zebra' });
+  }
+  return out;
+}
+
+/** Main streets, whose junctions near a fire station or hospital get traffic lights. */
+const LIT = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
+/** How far from the station a junction it lights may be, m. */
+const LIT_REACH = 150;
+
+/**
+ * Traffic lights at the junction of main streets nearest each place engines and ambulances come
+ * out of, within reach, where it has none yet (§7.5). The junctions are the street graph's nodes
+ * where three streets or more meet, two of them main ones.
+ */
+export function signalsNear(g: Graph, signals: readonly number[], places: readonly (readonly [number, number])[]): number[] {
+  const out = [...signals];
+  const arms = new Map<number, { n: number; main: number }>();
+  for (const e of g.edges) for (const v of [e.a, e.b]) {
+    const a = arms.get(v) ?? { n: 0, main: 0 };
+    a.n++;
+    if (LIT.has(e.cls)) a.main++;
+    arms.set(v, a);
+  }
+  for (const [px, py] of places) {
+    let best = -1, bd = LIT_REACH;
+    for (const [v, a] of arms) {
+      if (a.n < 3 || a.main < 2) continue;
+      const d = Math.hypot(g.nodes[2 * v] - px, g.nodes[2 * v + 1] - py);
+      if (d < bd) {
+        bd = d;
+        best = v;
+      }
+    }
+    if (best < 0) continue;
+    const x = g.nodes[2 * best], y = g.nodes[2 * best + 1];
+    let lit = false;
+    for (let k = 0; k < out.length; k += 2) if (Math.hypot(out[k] - x, out[k + 1] - y) < 1) lit = true;
+    if (!lit) out.push(x, y);
+  }
+  return out;
+}

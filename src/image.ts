@@ -13,8 +13,9 @@ import { rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
-import { amenitiesOf, parkingSites, reserveSites } from './image-amenities';
-import { blocksOf, Occupancy, type Block, type Vary } from './image-blocks';
+import { amenitiesOf, leftOut, parkingSites, reserveSites, type Anchor } from './image-amenities';
+import { crossingsAt, signalsNear } from './image-junctions';
+import { blocksOf, lotRing, Occupancy, type Block, type Vary } from './image-blocks';
 import { FloorplanGuides } from './image-floorplans';
 import { buildingsOf, fieldBarns, landmarks, revealMonuments, ROW_LOT_MM, type BuildContext, type FrontageLot } from './image-buildings';
 import { centre, Footprints, Ground, inShape } from './image-check';
@@ -27,7 +28,7 @@ import { fitImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
 import { readImage, remapTarget, targetGrid, type Target } from './image-read';
 import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinOutcomes, type PlacedPin } from './image-pins';
-import { amenityFactor, homesOf, type Homes } from './image-siting';
+import { amenityFactor, homesOf, toneAround, type Homes } from './image-siting';
 import { streets, tramRoute, type Graph } from './image-streets';
 import { labelAt, zone, type Zones } from './image-zones';
 import { reachHeight, streamShapes } from './render';
@@ -188,6 +189,8 @@ function pinOutcomes(pins: readonly PlacedPin[], town: Town, layout: Layout, sca
   return out;
 }
 
+const xy = ([x, y]: [number, number]) => ({ x, y });
+
 /** A setting at a ground position where masks set it for part of the picture. */
 function localOf(masks: MaskField | undefined, cam: Camera, key: MaskKey): ((x: number, y: number) => number) | undefined {
   return masks?.varies(key) ? (x, y) => groundValue(masks, cam, key, x, y) : undefined;
@@ -297,9 +300,23 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
     cam, target, z: s.zones, set, style, box, vary: s.vary, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
     parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, amenity,
   };
-  const squareCount = town.plazas.length;
   const monuments = landmarks(blocks, context, town);
-  if (town.plazas.length !== squareCount) context.ground = new Ground(town);
+  // Car parks beside the places people drive to, now that they stand.
+  const anchors: Anchor[] = [];
+  const more = style.id === 'american' || style.id === 'antipodean' ? 1.5 : 1;
+  const WANT: Record<string, number> = { townhall: 1, town_hall: 1, hospital: 1, school: 0.6, church: 0.3, mosque: 0.3, temple: 0.3 };
+  const avoid = new Footprints();
+  for (const b of blocks) for (const l of b.lots) if (l.use) {
+    avoid.add(lotRing(l));
+    anchors.push({ ...xy(centre(lotRing(l))), want: WANT[l.use] * more });
+  }
+  for (const b of town.buildings) avoid.add(b.shape[0].pts);
+  for (const p of town.pois) if (WANT[p.cls]) anchors.push({ x: p.x, y: p.y, want: WANT[p.cls] * more });
+  // A car park is pale: less likely where the picture is dark, as far as Likeness lets the picture count.
+  for (const a of anchors) a.want *= Math.max(0, 1 + 2 * set.likeness * ((toneAround(target, cam, a.x, a.y, 30) ?? 0.5) - 0.5));
+  for (const t of town.tagged) if (t.building && t.building !== 'civic' && WANT[t.building]) anchors.push({ x: t.x, y: t.y, want: WANT[t.building] * more });
+  parkingSites(town, s.zones, occ, s.vary, { pins: [], reach: pinReach(set.scale), cam }, amenity, { list: anchors, avoid });
+  context.ground = new Ground(town);
   return { town, streets: s.graph, blocks, context, pinsMade: [...s.pinsMade, ...carParks, ...monuments] };
 }
 
@@ -350,6 +367,19 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   // Trees round churchyards and cemeteries, before the sites set aside for them count as built on.
   const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites)];
+  // Crossings at school gates and bus stops, and lights near fire stations and hospitals, on a copy of the street plan's.
+  if (town.controls) {
+    const amount = ctx.amenity ?? (() => 1);
+    const wanted = (x: number, y: number) => !leftOut(ctx.vary(x, y, 14221), amount(x, y));
+    const wants = [...town.tagged.filter((t) => t.building === 'school').map((t): [number, number] => [t.x, t.y]),
+      ...town.pois.filter((p) => p.cls === 'bus').map((p): [number, number] => [p.x, p.y])].filter(([x, y]) => wanted(x, y));
+    const places = town.pois.filter((p) => p.cls === 'fire_station' || p.cls === 'hospital').map((p): [number, number] => [p.x, p.y]).filter(([x, y]) => wanted(x, y));
+    town.controls = {
+      ...town.controls,
+      signals: signalsNear(layout.streets, town.controls.signals, places),
+      crossings: crossingsAt(town.ways, town.controls.crossings, wants, (x, y) => cam.panelAtGround(x, y) >= 0),
+    };
+  }
   note('Planting trees');
   town.trees = [...treesOf(blocks, [], ctx.laid, ctx.ground, ctx.vary), ...yards];
   town.density = { built: [], shops: [] };

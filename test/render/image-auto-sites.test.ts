@@ -115,6 +115,66 @@ describe("the town's own sites", () => {
   });
 });
 
+describe("the town's own recreation", () => {
+  const plain = imageScene(pic, base);
+  const own = facilities(plain);
+
+  test('a town has a sports ground and a tennis club, set aside before the houses', () => {
+    expect(count(own, 'football')).toBeGreaterThan(0);
+    expect(count(own, 'tennis')).toBeGreaterThanOrEqual(2);
+    const reserved = plain.town.landuse.filter((a) => a.reserved && a.cls === 'pitch');
+    expect(reserved.length).toBeGreaterThan(0);
+    for (const a of reserved) expect(plain.town.buildings.some((b) => pointIn(a.shape[0].pts, ...centreOf(b.shape[0].pts)))).toBe(false);
+  });
+
+  test("a tennis club's courts lie side by side", () => {
+    const courts = own.tennis!;
+    // Every court has a neighbour one court's width away.
+    for (const [x, y] of courts) expect(courts.some(([a, b]) => (a !== x || b !== y) && Math.hypot(a - x, b - y) < 16)).toBe(true);
+  });
+
+  test('at street scale the homes have playgrounds within a short walk', () => {
+    const near = imageScene(pic, { ...base, scale: 1000 });
+    expect(count(facilities(near), 'playground')).toBeGreaterThan(0);
+    // Too small to show at 1:2500, the town lays none out of its own.
+    expect(plain.town.landuse.some((a) => a.cls === 'playground' && a.reserved)).toBe(false);
+    expect(plausibility(near.town)).toEqual([]);
+  });
+});
+
+describe("the town's own stops, stations and car parks", () => {
+  const plain = imageScene(pic, base);
+  const own = facilities(plain);
+
+  test('bus stops come in pairs, one on each side of the street', () => {
+    const stops = own.bus!;
+    expect(stops.length).toBeGreaterThanOrEqual(4);
+    for (const [x, y] of stops) expect(stops.some(([a, b]) => (a !== x || b !== y) && Math.hypot(a - x, b - y) < 30)).toBe(true);
+  });
+
+  test('a town has petrol stations and car parks beside the places people drive to', () => {
+    expect(count(own, 'fuel')).toBeGreaterThan(0);
+    expect(count(own, 'parking')).toBeGreaterThan(0);
+    expect(plausibility(plain.town)).toEqual([]);
+  });
+
+  test('people cross at a school gate and beside a bus stop', () => {
+    const crossings = plain.town.controls!.crossings;
+    const near = ([x, y]: [number, number], d: number) => crossings.some((c) => Math.hypot(c.x - x, c.y - y) < d);
+    expect(own.school!.some((p) => near(p, 50))).toBe(true);
+    expect(own.bus!.some((p) => near(p, 30))).toBe(true);
+  });
+});
+
+function centreOf(ring: number[]): [number, number] {
+  let x = 0, y = 0;
+  for (let k = 0; k < ring.length; k += 2) {
+    x += ring[k];
+    y += ring[k + 1];
+  }
+  return [(2 * x) / ring.length, (2 * y) / ring.length];
+}
+
 function pointIn(ring: number[], x: number, y: number): boolean {
   let inside = false;
   for (let a = 0, b = ring.length - 2; a < ring.length; b = a, a += 2)

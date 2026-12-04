@@ -1,15 +1,16 @@
 /** Civic buildings, parking and neighbourhood amenities for the shared renderer in a fictional town. */
-import { pointInRing, ringArea } from './geo';
+import { pointInRing, ringArea, toRing } from './geo';
 import type { BuildContext, Built } from './image-buildings';
 import { lotRing, type Block, type Occupancy } from './image-blocks';
 import { toneAt, type Target } from './image-read';
 import { centre, containsSite, Footprints, Index, inShape, overlapsSite } from './image-check';
 import { labelAt, type Zones } from './image-zones';
-import { BUILT } from './image-tone';
+import { BUILT, type Label } from './image-tone';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
-import { choose, settlementNear } from './image-siting';
+import { choose, Coverage, edgeAt, settlementNear, toneAround, type Settlement } from './image-siting';
 import { pathLength, walk } from './streets';
 import { bestRect, corners } from './shape';
+import { LOD } from './lod';
 import type { Building, Town, Way } from './tiles';
 
 const CIVIC_CANDIDATES = new Set(['apartments', 'terrace', 'industrial', 'warehouse']);
@@ -158,9 +159,17 @@ export function parishChurch(town: Built, { cam, target, style, set, cores, vary
   }
 }
 
-/** Reserve small car parks off urban streets, including the bays on both sides of each aisle. */
+/** A place people drive to, and the chance the town gives it a car park: a town hall, a hospital, a school, a church. */
+export type Anchor = { x: number; y: number; want: number };
+
+/**
+ * Reserve small car parks off urban streets, including the bays on both sides of each aisle: for the
+ * pins, then along the streets of works, blocks and the main streets of rows. With `anchors`, car parks
+ * beside the places people drive to instead, off a street nearby, never in the old town nor on
+ * ground in `avoid` (§7.3 of docs/plans/image-auto-placement.md).
+ */
 export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildContext['vary'],
-    placement?: { pins: PlacedPin[]; reach: number; cam: BuildContext['cam'] }, amenity: Amount = one): string[] {
+    placement?: { pins: PlacedPin[]; reach: number; cam: BuildContext['cam'] }, amenity: Amount = one, anchors?: { list: Anchor[]; avoid: Footprints }): string[] {
   const spaced = catchments();
   const drives: Way[] = [];
   // Narrow paths and rails can pass between the occupancy raster's cell centres.
@@ -177,19 +186,20 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
   const access = (w: Way) => w.kind === 'road' && !w.bridge && !w.streetTram && w.cls !== 'service';
   const made: string[] = [];
   const pins = placement?.pins.filter(p => p.kind === 'parking') ?? [];
-  const suitable = placement && pins.length ? siteGround(town, placement, true) : undefined;
-  const place = (w: Way, x: number, y: number, ux: number, uy: number, pin?: PlacedPin) => {
+  const suitable = placement && (pins.length || anchors) ? siteGround(town, placement, true) : undefined;
+  const place = (w: Way, x: number, y: number, ux: number, uy: number, pin?: PlacedPin, near = false) => {
     const entry = w.width / 2 + 3, cx = x + ux * (entry + 12), cy = y + uy * (entry + 12);
     const label = labelAt(z, cx, cy);
-    const allowed = pin ? label && (BUILT.has(label) || label === 'meadow') :
+    const chosen = pin || near;
+    const allowed = chosen ? label && (BUILT.has(label) || label === 'meadow') && !(near && label === 'old') :
       label === 'works' || label === 'blocks' || label === 'rows' && w.cls !== 'minor';
     if (!allowed) return false;
     const yard = corners({ cx, cy, ux, uy, L: 24, w: 17 });
     const driveway = corners({ cx: x + ux * entry / 2, cy: y + uy * entry / 2, ux, uy, L: entry, w: 4 });
-    if (pin) {
-      if (!onSheet(placement?.cam, yard) || !suitable?.(yard)) return false;
+    if (chosen) {
+      if (!onSheet(placement?.cam, yard) || !suitable?.(yard) || anchors?.avoid.touches(yard) || anchors?.avoid.touches(driveway)) return false;
     } else if (![0, 2, 4, 6].every(k => labelAt(z, yard[k], yard[k + 1]) === label)) return false;
-    if (!occ.allows(yard, 0) || paths.touches(yard) || paths.touches(driveway) || !spaced('parking', cx, cy, pin ? 0 : apart(220, amenity(cx, cy)))) return false;
+    if (!occ.allows(yard, 0) || paths.touches(yard) || paths.touches(driveway) || !spaced('parking', cx, cy, pin ? 0 : near ? 80 : apart(220, amenity(cx, cy)))) return false;
     const ax = x + ux * entry, ay = y + uy * entry;
     drives.push({ kind: 'road', cls: 'service', service: 'driveway', width: 4, pts: [x, y, ax, ay] },
       { kind: 'road', cls: 'service', service: 'parking_aisle', width: 5, pts: [ax, ay, ax + ux * 24, ay + uy * 24], ...(pin && { parkingPin: pin.id }) });
@@ -206,6 +216,17 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
         break;
       }
     }
+  }
+  if (anchors) {
+    for (const p of town.landuse) if (p.cls === 'parking') spaced('parking', ...centre(p.shape[0].pts), 0);
+    for (const a of anchors.list) {
+      if (leftOut(vary(a.x, a.y, 14218), a.want * amenity(a.x, a.y)) || a.want * amenity(a.x, a.y) <= 0) continue;
+      for (const site of besidePin(town.ways, a, 150, access, 15)) {
+        if (place(site.way, site.mx, site.my, -site.uy * site.side, site.ux * site.side, undefined, true)) break;
+      }
+    }
+    town.ways.push(...drives);
+    return made;
   }
   for (const w of town.ways) {
     if (!access(w)) continue;
@@ -228,13 +249,12 @@ const SITE_SIZE = {
 type SiteKind = keyof typeof SITE_SIZE;
 type Site = { x: number; y: number; ux: number; uy: number };
 type Verge = Site & { way: Way; mx: number; my: number; side: number; distance: number };
-type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam'>> & {
+type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam' | 'style' | 'target'>> & {
   set: Pick<BuildContext['set'], 'likeness'> & Partial<Pick<BuildContext['set'], 'scale' | 'heightScale'>>;
 };
 
 const parkAccess = (w: Way) => (w.kind === 'path' || w.kind === 'road') && w.cls !== 'service';
 const street = (w: Way) => w.kind === 'road' && w.cls !== 'service';
-const meadowTrack = (w: Way) => w.kind === 'path' && w.cls === 'track';
 const WAY_SITES = {
   bus: { access: street, setback: 2, length: 5.5, width: 2, spacing: 0 },
   fuel: { access: street, setback: 9, length: 14, width: 9, spacing: 0 },
@@ -346,10 +366,13 @@ function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pi
   return edge?.ring;
 }
 
-/** Give the shared renderer the site boundary and, for a court, the particular sport it marks. Without a pin, the town chose the site. */
-function addSite(town: Town, kind: SiteKind, q: number[], x: number, y: number, pin?: string): void {
+/**
+ * Give the shared renderer the site boundary and, for a court, the particular sport it marks: for a
+ * pin, or set aside by the town before the houses (`reserve`), or laid out among them.
+ */
+function addSite(town: Town, kind: SiteKind, q: number[], x: number, y: number, pin?: string, reserve = false): void {
   const cls = kind === 'pool' ? 'swimming_pool' : kind === 'football' || kind === 'basketball' || kind === 'tennis' ? 'pitch' : kind;
-  town.landuse.push({ cls, shape: [{ pts: q, seam: new Uint8Array(4) }], ...(pin ? { sitePin: pin } : { reserved: true }) });
+  town.landuse.push({ cls, shape: [{ pts: q, seam: new Uint8Array(4) }], ...(pin ? { sitePin: pin } : reserve ? { reserved: true } : {}) });
   if (cls === 'pitch') town.pois.push({ x, y, cls, sub: kind });
 }
 
@@ -357,7 +380,7 @@ function addSite(town: Town, kind: SiteKind, q: number[], x: number, y: number, 
  * Reserve sites before ordinary homes take their lots: the pinned ones first, then the town's own
  * cemeteries. The ids of the pins that got a site.
  */
-export function reserveSites(town: Town, ctx: AmenityContext, blocks: Block[] = []): string[] {
+export function reserveSites(town: Town, ctx: AmenityContext, blocks: readonly Block[] = []): string[] {
   const requested = pinsAt(ctx.pins, 'build').filter(p => p.kind in SITE_SIZE);
   if (!requested.length && !ctx.homes) return [];
   const suitable = siteGround(town, ctx), grounds = new Footprints(), made = [];
@@ -375,6 +398,8 @@ export function reserveSites(town: Town, ctx: AmenityContext, blocks: Block[] = 
     made.push(pin.id);
   }
   townCemeteries(town, ctx, blocks, grounds, suitable);
+  townRecreation(town, ctx, grounds, suitable);
+  townPlaygrounds(town, ctx, blocks, grounds, suitable);
   return made;
 }
 
@@ -390,7 +415,7 @@ const CEMETERY_SPACING = 1500;
  * beside open land, never among works. Towns have one or more, villages often make do with the
  * churchyard. Pinned cemeteries count among them.
  */
-function townCemeteries(town: Town, ctx: AmenityContext, blocks: Block[], grounds: Footprints, suitable: (q: number[]) => boolean): void {
+function townCemeteries(town: Town, ctx: AmenityContext, blocks: readonly Block[], grounds: Footprints, suitable: (q: number[]) => boolean): void {
   const h = ctx.homes;
   if (!h) return;
   const amount = ctx.amenity ?? one;
@@ -419,12 +444,372 @@ function townCemeteries(town: Town, ctx: AmenityContext, blocks: Block[], ground
       let q: number[] | undefined;
       for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind: 'cemetery' }, 80, grounds, suitable, size))) break;
       if (!q) return false;
-      addSite(town, 'cemetery', q, ...centre(q));
+      addSite(town, 'cemetery', q, ...centre(q), undefined, true);
       grounds.add(q);
       sites.push(centre(q));
       return true;
     }, -Infinity, wanted);
   }
+}
+
+/** Homes per sports ground in a town beyond the first, the fewest homes a village has one for in European styles and elsewhere, and the least distance between two, m. Hand estimates (§3.4 of docs/plans/image-auto-placement.md). */
+const SPORTS_HOMES = 3000;
+const SPORTS_LEAST: [number, number] = [150, 400];
+const SPORTS_SPACING = 1000;
+/** Homes per tennis club, and per basketball court among blocks and towers. */
+const TENNIS_HOMES = 4000;
+const BASKETBALL_HOMES = 3000;
+/** Homes per public pool, fewer where summers are warm, and the least distance between two, m. */
+const POOL_HOMES = 15000;
+const WARM_POOL_HOMES = 8000;
+const POOL_SPACING = 3000;
+const EUROPEAN_STYLES = new Set(['alpine', 'dutch', 'central', 'nordic', 'british', 'french', 'mediterranean', 'eastern']);
+const WARM = new Set(['mediterranean', 'arid', 'tropical', 'american', 'antipodean']);
+
+/**
+ * Candidates for a pale site (a pitch, a court, a pool) with their values raised where the picture is
+ * pale round them and lowered where it is dark, as far as Likeness lets the picture count.
+ */
+function paleness(ctx: AmenityContext) {
+  const { target, cam } = ctx;
+  const weight = 2 * Math.max(0, Math.min(1, ctx.set.likeness));
+  return (cands: [number, number, number][], r: number): [number, number, number][] => target && cam
+    ? cands.map(([x, y, v]) => [x, y, v + weight * ((toneAround(target, cam, x, y, r) ?? 0.5) - 0.5)])
+    : cands;
+}
+
+/** The corners of the `k`th of `n` equal parts of a rectangle from `corners()`, cut across its width. */
+function part(q: number[], k: number, n: number): number[] {
+  const at = (a: number, b: number, t: number) => [q[a] + (q[b] - q[a]) * t, q[a + 1] + (q[b + 1] - q[a + 1]) * t];
+  return [...at(0, 6, k / n), ...at(2, 4, k / n), ...at(2, 4, (k + 1) / n), ...at(0, 6, (k + 1) / n)];
+}
+
+/**
+ * Each settlement's sports grounds, tennis clubs, basketball courts and public pools, set aside
+ * before the houses go up (§6 of docs/plans/image-auto-placement.md): a pitch for every village of
+ * a few hundred homes and more in towns, at the edge of the settlement or in a large park; clubs of
+ * two to four courts; courts among blocks and towers; and a pool in larger towns. Pinned ones count.
+ */
+function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, suitable: (q: number[]) => boolean): void {
+  const h = ctx.homes;
+  if (!h) return;
+  const amount = ctx.amenity ?? one;
+  const shows = (x: number, y: number) => !ctx.cam || ctx.cam.panelAtGround(x, y) >= 0;
+  const style = ctx.style?.id ?? 'central';
+  const sites: Partial<Record<SiteKind, [number, number][]>> = {};
+  const of = (kind: SiteKind) => (sites[kind] ??= []);
+  for (const a of town.landuse) {
+    const [x, y] = centre(a.shape[0].pts);
+    if (a.cls === 'swimming_pool') of('pool').push([x, y]);
+    else if (a.cls === 'track') of('track').push([x, y]);
+  }
+  for (const p of town.pois) if (p.cls === 'pitch' && (p.sub === 'football' || p.sub === 'tennis' || p.sub === 'basketball')) of(p.sub).push([p.x, p.y]);
+  const near = (kind: SiteKind, x: number, y: number, d: number) => of(kind).some(([a, b]) => Math.hypot(a - x, b - y) < d);
+  const pale = paleness(ctx);
+  const big = town.green.filter(g => Math.abs(ringArea(g[0].pts)) >= 10000).map(g => centre(g[0].pts));
+  const draw = (e: number, s: Settlement, salt: number) => Math.floor(e) + (ctx.vary(...s.core, salt) < e % 1 ? 1 : 0);
+  /** Put up to `wanted` sites of a kind at the best of `cands`, each trying its sizes largest first, and say where each stood. */
+  const place = (kind: SiteKind, cands: [number, number, number][], wanted: number, sizes: (readonly [number, number])[], spacing: number, add: (q: number[]) => void = (q) => addSite(town, kind, q, ...centre(q), undefined, true)) => {
+    let tries = 8;
+    const stood: number[][] = [];
+    if (wanted > 0) choose(cands, ([x, y, v]) => (near(kind, x, y, apart(spacing, amount(x, y))) ? -1 : v), ([x, y]) => {
+      if (tries-- <= 0) return false;
+      let q: number[] | undefined;
+      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind }, 90, grounds, suitable, size))) break;
+      if (!q) return false;
+      add(q);
+      grounds.add(q);
+      of(kind).push(centre(q));
+      stood.push(q);
+      return true;
+    }, -Infinity, wanted);
+    return stood;
+  };
+  for (const s of [...h.settlements].sort((a, b) => b.seen - a.seen || a.id - b.id)) {
+    const f = amount(...s.core);
+    if (s.seen <= 0 || f <= 0 || s.rank < 1) continue;
+    const mine = (x: number, y: number) => settlementNear(h, x, y, 150) === s && shows(x, y);
+    const count = (kind: SiteKind) => of(kind).filter(([x, y]) => settlementNear(h, x, y, 300) === s).length;
+    // Where the settlement meets open land, and its large parks.
+    const rim: [number, number, number][] = [];
+    for (let k = 0; k < h.homes.length; k++) {
+      if (h.settlement[k] !== s.id || !h.view[k] || h.edge[k] > 150) continue;
+      const i = k % h.W, j = (k - i) / h.W;
+      const x = h.x0 + (i + 0.5) * h.cell, y = h.y0 + (j + 0.5) * h.cell;
+      const label = labelAt(ctx.z, x, y);
+      if (label === 'works' || label === 'old') continue;
+      // Best at the settlement's last row, so the ground taken is mostly the open land beyond.
+      rim.push([x, y, 1 - Math.abs(h.edge[k] - 30) / 150 + (label === 'suburb' ? 0.2 : 0)]);
+    }
+    const parks: [number, number, number][] = big.filter(([x, y]) => mine(x, y)).map(([x, y]) => [x, y, 1.2]);
+
+    // Sports grounds: a pitch for each village big enough, more in towns, and a running track at a town's first.
+    const least = SPORTS_LEAST[EUROPEAN_STYLES.has(style) ? 0 : 1];
+    if (s.homes >= least) {
+      const wanted = (s.rank >= 2 ? 1 + Math.floor((s.seen * f) / SPORTS_HOMES) : 1) - count('football');
+      const placed = place('football', pale([...parks, ...rim], 30), wanted, [SITE_SIZE.football, [21, 14]], SPORTS_SPACING);
+      if (s.rank >= 3 && placed.length && !count('track')) {
+        const [x, y] = centre(placed[0]);
+        place('track', [[x, y, 1]], 1, [SITE_SIZE.track], 0);
+      }
+    }
+    // Tennis clubs of two to four courts side by side, at the edge of suburbs or in parks.
+    if (s.rank >= 2) {
+      const wanted = draw((s.seen * f) / TENNIS_HOMES, s, 14213) - Math.ceil(count('tennis') / 2);
+      const courts = 2 + Math.floor(3 * ctx.vary(...s.core, 14214));
+      place('tennis', pale([...parks, ...rim], 20), wanted, [4, 3, 2].filter(n => n <= courts).map(n => [SITE_SIZE.tennis[0], SITE_SIZE.tennis[1] * n] as const), 800, (q) => {
+        const n = Math.round(Math.hypot(q[6] - q[0], q[7] - q[1]) / (2 * SITE_SIZE.tennis[1]));
+        for (let k = 0; k < n; k++) {
+          const c = part(q, k, n);
+          addSite(town, 'tennis', c, ...centre(c), undefined, true);
+        }
+      });
+    }
+    // Basketball courts on the open ground among blocks and towers.
+    let tall = 0;
+    const among: [number, number, number][] = [];
+    for (let k = 0; k < h.homes.length; k++) {
+      if (h.settlement[k] !== s.id || !h.view[k]) continue;
+      const i = k % h.W, j = (k - i) / h.W;
+      const x = h.x0 + (i + 0.5) * h.cell, y = h.y0 + (j + 0.5) * h.cell;
+      const label = labelAt(ctx.z, x, y);
+      if (label !== 'blocks' && label !== 'towers') continue;
+      tall += h.homes[k];
+      if (i % 2 === 0 && j % 2 === 0) among.push([x, y, label === 'towers' ? 1.2 : 1]);
+    }
+    place('basketball', pale(among, 12), draw((tall * f) / BASKETBALL_HOMES, s, 14215) - count('basketball'), [SITE_SIZE.basketball], 500);
+    // A public pool in a park or beside the sports ground, in larger towns.
+    const grounds_ = of('football').filter(([x, y]) => mine(x, y)).map(([x, y]) => [x, y, 1.1] as [number, number, number]);
+    const pools = draw((s.seen * f) / (WARM.has(style) ? WARM_POOL_HOMES : POOL_HOMES), s, 14216) - count('pool');
+    place('pool', pale([...parks, ...grounds_, ...rim.map(([x, y, v]) => [x, y, v * 0.5] as [number, number, number])], 15), pools, [SITE_SIZE.pool], POOL_SPACING);
+  }
+}
+
+/** How far children walk to a playground, m, how many homes one serves, and the least distance between two. */
+const PLAY_REACH = 400;
+const PLAY_HOMES = 800;
+const PLAY_SPACING = 150;
+
+/**
+ * Playgrounds within a short walk of the homes that show (§6.4 of docs/plans/image-auto-placement.md),
+ * set aside before the houses go up: in parks, in the courtyards of perimeter blocks, and on a plot
+ * among the houses where neither is near, as real towns keep a corner for one.
+ */
+function townPlaygrounds(town: Town, ctx: AmenityContext, blocks: readonly Block[], grounds: Footprints, suitable: (q: number[]) => boolean): void {
+  const { homes: h, ground, cam } = ctx;
+  // Too small to show, the swings aren't laid out; judged at the reference Detail and nib, so Detail and the pen never move a site.
+  if (!h || (cam && LOD.playground.m * cam.s < LOD.playground.mm)) return;
+  const amount = ctx.amenity ?? one;
+  const cover = new Coverage(h, true);
+  const play: [number, number][] = town.landuse.filter(a => a.cls === 'playground').map(a => centre(a.shape[0].pts));
+  const serve = ([x, y]: [number, number]) => {
+    const f = amount(x, y);
+    if (f > 0) cover.serve(x, y, apart(PLAY_REACH, f), PLAY_HOMES / f);
+  };
+  play.forEach(serve);
+  const showsAt = (x: number, y: number) => !cam || cam.panelAtGround(x, y) >= 0;
+  type Spot = { x: number; y: number; v: number; court?: number[] };
+  const spots: Spot[] = [];
+  for (const b of blocks) {
+    if (!b.court || Math.abs(ringArea(b.court)) < 900) continue;
+    const [x, y] = centre(b.court);
+    if (pointInRing(x, y, b.court) && showsAt(x, y)) spots.push({ x, y, v: 0.3, court: b.court });
+  }
+  for (const park of town.green) {
+    const ring = park[0].pts;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < ring.length; k += 2) [x0, y0, x1, y1] = [Math.min(x0, ring[k]), Math.min(y0, ring[k + 1]), Math.max(x1, ring[k]), Math.max(y1, ring[k + 1])];
+    // A map-fixed grid, so a park's playgrounds don't shift with its outline.
+    for (let y = Math.ceil(y0 / 50) * 50; y < y1; y += 50)
+      for (let x = Math.ceil(x0 / 50) * 50; x < x1; x += 50) if (inShape(park, x, y) && showsAt(x, y)) spots.push({ x, y, v: 0.5 });
+  }
+  const PLOT: Partial<Record<Label, number>> = { towers: 0.2, blocks: 0.2, suburb: 0.1, rows: 0, old: -0.1 };
+  for (let k = 0; k < h.homes.length; k++) {
+    const i = k % h.W, j = (k - i) / h.W;
+    if (!h.view[k] || (i + j) % 2) continue;
+    const x = h.x0 + (i + 0.5) * h.cell, y = h.y0 + (j + 0.5) * h.cell;
+    const v = PLOT[labelAt(ctx.z, x, y) as Label];
+    if (v !== undefined) spots.push({ x, y, v });
+  }
+  let tries = 40;
+  choose(spots, ({ x, y, v }) => {
+    const f = amount(x, y);
+    if (f <= 0 || play.some(([a, b]) => Math.hypot(a - x, b - y) < apart(PLAY_SPACING, f))) return -1;
+    const gain = cover.gain(x, y, apart(PLAY_REACH, f), PLAY_HOMES / f);
+    return gain >= 120 / f ? (gain * f) / PLAY_HOMES + v : -1;
+  }, ({ x, y, court }) => {
+    if (tries-- <= 0) return false;
+    let q: number[] | undefined;
+    if (court) {
+      const axis = bestRect(court).rect;
+      const [half, deep] = SITE_SIZE.playground;
+      if (axis) q = corners({ cx: x, cy: y, ux: axis.ux, uy: axis.uy, L: half * 2, w: deep * 2 });
+      if (q && (![0, 2, 4, 6].every(k => pointInRing(q![k], q![k + 1], court) && toRing(q![k], q![k + 1], court) > 1) || grounds.touches(q) || !ground.clear(q))) q = undefined;
+    }
+    q ??= findPinnedSite(town, ctx, { x, y, kind: 'playground' }, 50, grounds, suitable, SITE_SIZE.playground);
+    if (!q) return false;
+    addSite(town, 'playground', q, ...centre(q), undefined, true);
+    grounds.add(q);
+    play.push(centre(q));
+    serve(centre(q));
+    return true;
+  }, 0);
+}
+
+/** Streets buses run along, and the through streets beyond them a route can loop into. */
+const ROUTE = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
+/** How far people walk to a stop, m, how many homes one serves, the least distance between two, m, and how many homes make a stop busy enough for a shelter. */
+const STOP_REACH = 350;
+const STOP_HOMES = 1500;
+const STOP_SPACING = 250;
+const STOP_BUSY = 500;
+/** Homes per petrol station, the least distance between two, m, and the fewest homes a village has one for. */
+const FUEL_HOMES = 3000;
+const FUEL_SPACING = 800;
+const FUEL_LEAST = 300;
+/** Kinds of point that draw people to a stop near them. */
+const STOP_ANCHORS = new Set(['school', 'hospital', 'town_hall', 'pitch', 'campsite']);
+
+/**
+ * Bus stops along the routes buses run, wherever homes are a short walk from one (§7.1 of
+ * docs/plans/image-auto-placement.md): along the main streets, looping into long through streets
+ * where homes are still too far from one, drawn to schools, hospitals and town halls, a stop on each
+ * side of the road a little apart, with a shelter where many homes use it.
+ */
+function townStops(town: Town, ctx: AmenityContext, reserved: Footprints): void {
+  const { homes: h, ground, laid, cam, vary } = ctx;
+  if (!h) return;
+  const amount = ctx.amenity ?? one;
+  const cover = new Coverage(h, true);
+  const stops: [number, number][] = town.pois.filter(p => p.cls === 'bus').map(p => [p.x, p.y]);
+  for (const [x, y] of stops) cover.serve(x, y, STOP_REACH, STOP_HOMES);
+  const anchors: [number, number][] = town.pois.filter(p => STOP_ANCHORS.has(p.cls)).map(p => [p.x, p.y]);
+  for (const t of town.tagged) if (t.building === 'school') anchors.push([t.x, t.y]);
+  type Spot = { x: number; y: number; ux: number; uy: number; w: Way; v: number; anchor: boolean };
+  const spots: Spot[] = [];
+  for (const w of town.ways) {
+    if (w.kind !== 'road' || w.bridge || w.streetTram || !(ROUTE.has(w.cls) || (w.cls === 'minor' && pathLength(w.pts) >= 300))) continue;
+    walk(w.pts, 20, 25, 20, (x, y, ux, uy) => {
+      if (cam && cam.panelAtGround(x, y) < 0) return;
+      const anchor = anchors.some(([a, b]) => Math.hypot(a - x, b - y) < 100);
+      spots.push({ x, y, ux, uy, w, v: (ROUTE.has(w.cls) ? 0.2 : -0.3) + (anchor ? 0.5 : 0), anchor });
+    });
+  }
+  choose(spots, ({ x, y, v }) => {
+    const f = amount(x, y);
+    if (f <= 0 || stops.some(([a, b]) => Math.hypot(a - x, b - y) < apart(STOP_SPACING, f))) return -1;
+    const gain = cover.gain(x, y, apart(STOP_REACH, f), STOP_HOMES / f);
+    return gain >= 100 / f ? (gain * f) / STOP_HOMES + v : -1;
+  }, ({ x, y, ux, uy, w, anchor }) => {
+    const f = amount(x, y);
+    const busy = anchor || cover.gain(x, y, apart(STOP_REACH, f), STOP_HOMES / f) >= STOP_BUSY;
+    // One stop on each side, a little apart, each where the verge is free.
+    const back = w.width / 2 + 2, first = vary(x, y, 14219) < 0.5 ? -1 : 1;
+    let made = 0;
+    for (const side of [first, -first]) {
+      const along = 9 * side;
+      const sx = x + ux * along - uy * back * side, sy = y + uy * along + ux * back * side;
+      if (ground.under(sx, sy) || laid.covers(sx, sy) || reserved.covers(sx, sy)) continue;
+      town.pois.push({ x: sx, y: sy, cls: 'bus', sub: 'bus_stop', ...(busy && { shelter: true }) });
+      made++;
+    }
+    if (!made) return false;
+    stops.push([x, y]);
+    cover.serve(x, y, apart(STOP_REACH, f), STOP_HOMES / f);
+    return true;
+  }, 0);
+}
+
+/**
+ * Petrol stations on the main roads, about one for every 3,000 homes, most where the roads come
+ * into town and in works districts, never in the old town, each with room for its forecourt.
+ */
+function townFuel(town: Town, ctx: AmenityContext, reserved: Footprints, rough: { shape: Town['water'][number] }[]): void {
+  const { homes: h, ground, laid, cam, z } = ctx;
+  if (!h) return;
+  const amount = ctx.amenity ?? one;
+  const stations: [number, number][] = town.pois.filter(p => p.cls === 'fuel').map(p => [p.x, p.y]);
+  let expected = 0;
+  for (const s of h.settlements) if (s.homes >= FUEL_LEAST) expected += (s.seen * amount(...s.core)) / FUEL_HOMES;
+  const wanted = Math.floor(expected) + (ctx.vary(0, 0, 14220) < expected % 1 ? 1 : 0) - stations.length;
+  if (wanted <= 0) return;
+  type Spot = { x: number; y: number; w: Way; v: number };
+  const spots: Spot[] = [];
+  for (const w of town.ways) {
+    if (w.kind !== 'road' || w.bridge || !ROUTE.has(w.cls)) continue;
+    walk(w.pts, 20, 40, 20, (x, y) => {
+      if (cam && cam.panelAtGround(x, y) < 0) return;
+      const label = labelAt(z, x, y);
+      if (label === 'old' || label === 'water') return;
+      const s = settlementNear(h, x, y, 300);
+      if (!s || s.homes < FUEL_LEAST) return;
+      const edge = edgeAt(h, x, y);
+      spots.push({ x, y, w, v: (edge < 200 ? 0.5 : 0) + (label === 'works' ? 0.3 : label === 'suburb' || label === 'meadow' ? 0.2 : 0) + (w.cls === 'tertiary' ? 0 : 0.2) });
+    });
+  }
+  const site = WAY_SITES.fuel;
+  let tries = 12;
+  choose(spots, ({ x, y, v }) => (stations.some(([a, b]) => Math.hypot(a - x, b - y) < apart(FUEL_SPACING, amount(x, y))) ? -1 : 1 + v), ({ x, y, w }) => {
+    if (tries-- <= 0) return false;
+    for (const s of besidePin([w], { x, y }, 30, site.access, site.setback)) {
+      if (ground.under(s.x, s.y) || rough.some(a => inShape(a.shape, s.x, s.y))) continue;
+      const q = corners({ cx: s.x, cy: s.y, ux: s.ux, uy: s.uy, L: site.length, w: site.width });
+      if (!onSheet(cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q)) continue;
+      reserved.add(q);
+      laid.add(q);
+      town.pois.push({ x: s.x, y: s.y, cls: 'fuel', sub: 'fuel', pinAxis: [s.ux, s.uy] });
+      stations.push([s.x, s.y]);
+      return true;
+    }
+    return false;
+  }, -Infinity, wanted);
+}
+
+/** Length of shore or wood edge in open country per campsite, m, and the least distance between two. */
+const CAMP_EDGE = 3000;
+const CAMP_SPACING = 1500;
+
+/**
+ * Campsites on open meadow by a shore or along a wood's edge, well away from the town and reached
+ * by a track or lane (§6.5 of docs/plans/image-auto-placement.md), as many as such country holds.
+ */
+function townCampsites(town: Town, ctx: AmenityContext, campGround: (x: number, y: number) => boolean, reserved: Footprints): void {
+  const { homes: h, ground, laid, cam } = ctx;
+  const amount = ctx.amenity ?? one;
+  const camps: [number, number][] = town.pois.filter(p => p.cls === 'campsite').map(p => [p.x, p.y]);
+  const edges: [number, number, number][] = [];
+  let expected = 0;
+  for (const [shapes, v] of [[town.water, 1.5], [town.wood, 1]] as const) for (const shape of shapes) {
+    const ring = shape[0].pts;
+    walk([...ring, ring[0], ring[1]], 25, 50, 0, (x, y, ux, uy) => {
+      for (const side of [-1, 1]) {
+        const px = x - uy * 50 * side, py = y + ux * 50 * side;
+        if (!campGround(px, py) || (cam && cam.panelAtGround(px, py) < 0) || ground.front(px, py) > 70) continue;
+        if (h && settlementNear(h, px, py, 200)) continue;
+        expected += (50 * amount(px, py)) / CAMP_EDGE;
+        edges.push([px, py, v]);
+      }
+    });
+  }
+  const wanted = Math.floor(expected) + (ctx.vary(0, 0, 14217) < expected % 1 ? 1 : 0);
+  const site = WAY_SITES.campsite;
+  let tries = 6;
+  choose(edges, ([x, y, v]) => (camps.some(([a, b]) => Math.hypot(a - x, b - y) < apart(CAMP_SPACING, amount(x, y))) ? -1 : v), ([x, y]) => {
+    if (tries-- <= 0) return false;
+    const sites: Site[] = [...besidePin(town.ways, { x, y }, 80, site.access, site.setback), ...openSites({ x, y }, 80)];
+    sites.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+    for (const s of sites) {
+      if (!campGround(s.x, s.y)) continue;
+      const q = corners({ cx: s.x, cy: s.y, ux: s.ux, uy: s.uy, L: site.length, w: site.width });
+      if (!onSheet(cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q) || ![0, 2, 4, 6].every(i => campGround(q[i], q[i + 1]))) continue;
+      reserved.add(q);
+      laid.add(q);
+      town.pois.push({ x: s.x, y: s.y, cls: 'campsite', sub: 'camp_site' });
+      camps.push([s.x, s.y]);
+      return true;
+    }
+    return false;
+  }, 0, wanted);
 }
 
 /** Put the town's own recreation beside paths and park entrances, clear of the pinned sites. */
@@ -629,34 +1014,8 @@ export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = res
       break;
     }
   }
-  for (const w of town.ways) {
-    if (w.bridge || (w.kind === 'road' && (w.cls === 'minor' || w.cls === 'service'))) continue;
-    const p = w.pts;
-    for (let k = 2; k < p.length; k += 2) {
-      const dx = p[k] - p[k - 2], dy = p[k + 1] - p[k - 1];
-      const len = Math.hypot(dx, dy);
-      if (len < 9) continue;
-      const mx = (p[k] + p[k - 2]) / 2, my = (p[k + 1] + p[k - 1]) / 2;
-      const ux = dx / len, uy = dy / len;
-      const side = vary(mx, my, 14703) < 0.5 ? -1 : 1;
-      const at = (along: number, back: number) => [mx + ux * along - uy * back * side, my + uy * along + ux * back * side];
-      if (w.kind === 'road') {
-        const [x, y] = at(0, w.width / 2 + 2);
-        if (ground.under(x, y) || laid.covers(x, y) || reserved.covers(x, y)) continue;
-        const f = amenity(x, y);
-        if (labelAt(z, x, y) === 'works' && vary(x, y, 14704) < 0.15 * f && spaced('fuel', x, y, apart(350, f))) {
-          town.pois.push({ x, y, cls: 'fuel', sub: 'fuel' });
-        } else if (vary(x, y, 14705) < 0.24 * f && spaced('bus', x, y, apart(150, f))) {
-          town.pois.push({ x, y, cls: 'bus', sub: 'bus_stop' });
-        }
-        continue;
-      }
-      if (w.kind !== 'path' || vary(mx, my, 14706) >= 0.20 * amenity(mx, my)) continue;
-      const [x, y] = at(0, 16);
-      if (meadowTrack(w) && campGround(x, y) && spaced('campsite', x, y, apart(550, amenity(x, y)))) {
-        town.pois.push({ x, y, cls: 'campsite', sub: 'camp_site' });
-      }
-    }
-  }
+  townStops(town, ctx, reserved);
+  townFuel(town, ctx, reserved, rough);
+  townCampsites(town, ctx, campGround, reserved);
   return made;
 }
