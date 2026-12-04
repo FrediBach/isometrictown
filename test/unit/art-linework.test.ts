@@ -3,6 +3,7 @@ import { car, newSolid, type Build } from '@/buildings';
 import { Camera } from '@/camera';
 import { facadeLines, PLAIN, type Wall } from '@/facades';
 import { markings } from '@/infra';
+import { AVENUES, streetTrees } from '@/gardens';
 import { castShadows, drawGround, FIELD, GARDEN, parkGrass, type Ground } from '@/ground';
 import { treeSprite, type Masks } from '@/nature';
 import { Paper } from '@/raster';
@@ -688,4 +689,40 @@ test.each([0.35, 0.7])('crossings keep centred, separated stripes with a %s mm p
 test('crossings omit groups with too few stripes or too little projected length', () => {
   expect(zebraSample(2, 0, 2, 15).lines).toHaveLength(0);
   expect(zebraSample(0.7, 90, 2, 5).lines).toHaveLength(0);
+});
+
+test('requested traffic lights and zebras draw at the starting image scale in both street directions', () => {
+  for (const bearing of [0, 90]) {
+    const B = build({ scale: 2500, tilt: 40, bearing });
+    const ways: Way[] = [
+      { kind: 'road', cls: 'minor', width: 8, pts: [0, 0, 60, 0] },
+      { kind: 'road', cls: 'minor', width: 8, pts: [0, 0, 0, 60] },
+      { kind: 'road', cls: 'minor', width: 8, pts: [0, 0, -60, 0] },
+    ];
+    const paper = new Paper(B.cam);
+    const M = { road: paper.mask(), foot: paper.mask(), water: paper.mask() } as Masks;
+    fillRoads(paper, ways, [], M.road);
+    paper.finishDepth();
+    markings(B, paper, ways, M, { signals: [0, 0], crossings: [{ x: 30, y: 0, kind: 'zebra' }] });
+    expect(paper.pens[LINEWORK]).toHaveLength(0);
+    markings(B, paper, ways, M, { signals: [], crossings: [{ x: 30, y: 0, kind: 'zebra', pinned: true }] });
+    expect(paper.pens[LINEWORK].splice(0).length).toBeGreaterThanOrEqual(3);
+    markings(B, paper, ways, M, { signals: [0, 0], pinnedSignals: [0], crossings: [] });
+    expect(paper.pens[LINEWORK].length).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test('a pinned crossing leaves a gap in the trees at both kerbs', () => {
+  const seed = Array.from({ length: 64 }, (_, i) => i).find(i => hash(0, 0, i, 530) < AVENUES.alpine)!;
+  const B = build({ seed, trees: 1 });
+  B.cell = () => [0, 0];
+  const paper = new Paper(B.cam);
+  const M = { road: paper.mask(), water: paper.mask(), foot: paper.mask(), wood: paper.mask() } as Masks;
+  const ways: Way[] = [{ kind: 'road', cls: 'primary', width: 13, pts: [0, 0, 54, 0] }];
+  const crossing = { x: 18, y: 0, kind: 'zebra' as const };
+  const ordinary = streetTrees(B, paper, ways, M, [crossing]);
+  const pinned = streetTrees(B, paper, ways, M, [{ ...crossing, pinned: true }]);
+  expect(ordinary.some(t => Math.abs(t.x - crossing.x) <= 5)).toBe(true);
+  expect(pinned).toEqual(ordinary.filter(t => Math.abs(t.x - crossing.x) > 5));
+  expect(pinned.length).toBeGreaterThan(0);
 });

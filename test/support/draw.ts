@@ -70,6 +70,16 @@ export function length(l: number[]): number {
   return s;
 }
 
+/** Whether any part of a plotted stroke passes within a given radius on the sheet, in mm. */
+export function passesWithin(line: number[], x: number, y: number, radius: number): boolean {
+  for (let i = 2; i < line.length; i += 2) {
+    const ax = line[i - 2], ay = line[i - 1], dx = line[i] - ax, dy = line[i + 1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(x - ax - t * dx, y - ay - t * dy) <= radius) return true;
+  }
+  return false;
+}
+
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
 /**

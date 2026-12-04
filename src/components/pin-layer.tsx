@@ -63,20 +63,25 @@ export function PinLayer({ pins, selected, placed, picture, outcomes, onChange, 
     drag.current = { id: p.id, from: at(e), start: p, screen: [e.clientX, e.clientY], moved: false };
     setDraft(p);
   };
+  const position = (d: Drag, e: PointerEvent<SVGGElement>) => {
+    const [px, py] = at(e);
+    return { ...d.start, x: d.start.x + (px - d.from[0]) / w, y: d.start.y + (py - d.from[1]) / h };
+  };
   const move = (e: PointerEvent<SVGGElement>) => {
     const d = drag.current;
     if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.screen[0], e.clientY - d.screen[1]) < CLICK) return;
     d.moved = true;
-    const [px, py] = at(e);
-    setDraft({ ...d.start, x: d.start.x + (px - d.from[0]) / w, y: d.start.y + (py - d.from[1]) / h });
+    setDraft(position(d, e));
   };
-  const end = () => {
+  const end = (e: PointerEvent<SVGGElement>) => {
     const d = drag.current;
     if (!d) return;
     drag.current = null;
-    if (d.moved && draft) commit(draft);
-    else onSelect(d.id === selected ? null : d.id);
+    if (e.type === 'pointerup') {
+      if (d.moved) commit(position(d, e));
+      else onSelect(d.id === selected ? null : d.id);
+    }
     setDraft(null);
   };
 

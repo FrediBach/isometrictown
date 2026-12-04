@@ -297,7 +297,7 @@ export function render(town: Town, set: Settings, frame: Frame, style: Style, on
   const trees = at('trees', () => {
     let list = from('park-trees', placeTrees(B, paper, M, box, toAbs, fromAbs));
     if (G) list = [...list.filter((t) => keepTree(B, G, paper, t)), ...from('orchard-trees', orchardTrees(B, paper, G, M)), ...from('garden-trees', gardenTrees(B, paper, G, M, box, toAbs, fromAbs)), ...from('scrub-bushes', scrubBushes(B, paper, G, M, box, toAbs, fromAbs)), ...from('hedgerows', hedgerows(B, paper, G, M)), ...from('wild-trees', wildTrees(B, paper, G, M, box, toAbs, fromAbs))];
-    list.push(...from('street-trees', streetTrees(B, paper, town.ways, M)));
+    list.push(...from('street-trees', streetTrees(B, paper, town.ways, M, town.controls?.crossings)));
     // An abandoned town growing back over.
     list.push(...from('wild-growth', wildGrowth(B, paper, G, M, ruinCore, box, toAbs, fromAbs)));
     if (set.trees > 0) for (const [x, y] of rounds.centres) list.push({ x, y, r: 2.4, h: 6.5, conifer: false, from: 'roundabout-trees' });

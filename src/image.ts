@@ -13,11 +13,11 @@ import { rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
-import { amenitiesOf, parkingSites } from './image-amenities';
+import { amenitiesOf, parkingSites, reserveRecreation } from './image-amenities';
 import { blocksOf, Occupancy, type Block } from './image-blocks';
 import { FloorplanGuides } from './image-floorplans';
 import { buildingsOf, fieldBarns, landmarks, ROW_LOT_MM, type BuildContext, type FrontageLot } from './image-buildings';
-import { centre, Footprints, Ground } from './image-check';
+import { centre, Footprints, Ground, inShape } from './image-check';
 import { tintKey, tintPicture } from './image-tint';
 import { plotDensity } from './image-density';
 import { ALLOTMENTS, FIELDS, landOf, patchwork, treesOf } from './image-ground';
@@ -92,7 +92,7 @@ const keyOf = (pic: Picture, set: Settings, keys: readonly (keyof Settings)[]) =
 
 /** The last town laid out and the last target read, kept pristine: rendering writes into buildings. */
 let laid: { key: string; zoneKey: string; zones: Zones; layout: Layout } | null = null;
-let built: { key: string; town: Town } | null = null;
+let built: { key: string; town: Town; pinsMade: string[] } | null = null;
 let tinted: { key: string; picture: Picture } | undefined;
 let read: { key: string; target: Target } | null = null;
 
@@ -139,15 +139,16 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   const scene = { tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: laid.layout.streets, region, style, masks };
   if (tuned) {
     const experiment = imageBuild(laid.layout, scene.target, drawn, cam, note, true, undefined, masks, pins);
-    return { ...scene, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, laid.layout, drawn.scale) };
+    return { ...scene, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, laid.layout, drawn.scale, experiment.pinsMade) };
   }
   const buildKey = townKey + keyOf(pic, drawn, BUILD_KEYS) + masksKey(drawn.imageMasks, BUILD_KEYS) + pinsKey(drawn.imagePins, 'build');
   if (built?.key !== buildKey) {
-    built = { key: buildKey, town: imageBuild(laid.layout, target, { ...drawn, imageRelief: 0 }, cam, note, false, undefined, masks, pins).town };
+    const { town, pinsMade } = imageBuild(laid.layout, target, { ...drawn, imageRelief: 0 }, cam, note, false, undefined, masks, pins);
+    built = { key: buildKey, town, pinsMade };
   }
   const town = structuredClone(built.town);
   imageHeights(town, target, cam, drawn, laid.layout.context, masks);
-  return { ...scene, blocks: laid.layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, laid.layout, drawn.scale) : undefined };
+  return { ...scene, blocks: laid.layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, laid.layout, drawn.scale, built.pinsMade) : undefined };
 }
 
 /** Where each kind of landmark pin finds what it asked for in the town. */
@@ -159,16 +160,18 @@ const PIN_FOUND: Partial<Record<PlacedPin['kind'], (town: Town) => [number, numb
   fire: (t) => t.pois.filter((p) => p.cls === 'fire_station').map((p) => [p.x, p.y]),
 };
 
-/** Whether the town made each pin: its kind built within reach, the roundabout laid, the ground under it given its label. */
-function pinOutcomes(pins: readonly PlacedPin[], town: Town, layout: Layout, scale: number): PinOutcomes {
+/** What was placed for each pin, using the finished ground wherever the zoning is refined into land cover. */
+function pinOutcomes(pins: readonly PlacedPin[], town: Town, layout: Layout, scale: number, builtPins: readonly string[]): PinOutcomes {
   const out: PinOutcomes = {};
   const reach = pinReach(scale);
+  const placed = new Set([...layout.pinsMade, ...builtPins]);
   for (const p of pins) {
-    const zoned = PIN_KINDS[p.kind].zone;
+    const { zone, cover } = PIN_KINDS[p.kind];
     const found = PIN_FOUND[p.kind];
-    if (zoned) out[p.id] = labelAt(layout.context.z, p.x, p.y) === zoned;
-    else if (p.kind === 'roundabout') out[p.id] = layout.pinsMade.includes(p.id);
-    else if (found) out[p.id] = found(town).some(([x, y]) => Math.hypot(x - p.x, y - p.y) < reach);
+    if (zone) {
+      out[p.id] = labelAt(layout.context.z, p.x, p.y) === zone && (!cover || town.cover.some(a => a.cls === cover && inShape(a.shape, p.x, p.y)));
+    } else if (found) out[p.id] = found(town).some(([x, y]) => Math.hypot(x - p.x, y - p.y) < reach);
+    else out[p.id] = placed.has(p.id);
   }
   return out;
 }
@@ -189,7 +192,7 @@ const OCCUPY = 0.75;
  * through has them.
  */
 /** The structure of a town (§4): its ground, streets, blocks and lots with their landmarks, and what laying buildings out on them needs. */
-export type Layout = { town: Town; streets: Graph; blocks: Block[]; context: BuildContext; /** Ids of the pinned roundabouts that were built. */ pinsMade: string[] };
+export type Layout = { town: Town; streets: Graph; blocks: Block[]; context: BuildContext; /** Ids of street pins that got a site. */ pinsMade: string[] };
 
 /** Lay out a town's structure on a land plan: everything but the buildings and the trees tuning plants. */
 export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Camera, frame: Frame, box: [number, number, number, number], style: Style, note: (text: string) => void = () => {}, masks?: MaskField, pins?: PlacedPin[]): Layout {
@@ -202,14 +205,14 @@ export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Ca
   };
 
   // Ground: each kind of open land from its zones' outline, fields as a patchwork.
-  const land = landOf(zones);
+  const land = landOf(zones, { pins, cam });
   town.water = land.water;
   town.waterCls = land.waterCls;
   town.plazas = land.plazas;
   const parks = land.parks;
   town.green = parks;
   town.wood = land.wood;
-  const fields = patchwork(land.fields, FIELDS, vary);
+  const fields = patchwork(land.fields, FIELDS, vary, { pins, cam });
   const allots = patchwork(land.allotments, ALLOTMENTS, vary);
   town.cover = [...land.cover, ...fields.cover, ...allots.cover];
 
@@ -220,7 +223,7 @@ export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Ca
     spacingAt: localOf(masks, cam, 'imageStreetSpacing'), fabricAt: localOf(masks, cam, 'fabric'),
     likenessAt: localOf(masks, cam, 'likeness'), roundaboutsAt: localOf(masks, cam, 'imageRoundabouts'),
     contours: masks?.field('imageContours') ?? undefined,
-    pins: pinsAt(pins, 'layout').filter((p) => p.kind === 'roundabout'), reach: pinReach(set.scale),
+    pins: pinsAt(pins, 'layout'), reach: pinReach(set.scale),
   }, parks);
   town.controls = st.controls;
   // Roundabout islands: nothing is laid on them, and the renderer plants them.
@@ -252,7 +255,7 @@ export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Ca
   villageRailway(town, st.cores, zones, cam, target, occ, streams, vary,
     () => buildingsOf(blocks, { ...context, occ: occ.clone(), laid: new Footprints() }).buildings);
   if (town.buildings.length) context.ground = new Ground(town);
-  rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, context.ground, occ, vary);
+  rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, context.ground, occ, vary, pins);
   landmarks(blocks, context, town);
   return { town, streets: st.graph, blocks, context, pinsMade: st.pinsMade };
 }
@@ -263,39 +266,43 @@ export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Ca
  * out when `seenBefore` says so (§14.3). Tuning gains no likeness yet (see the plan's notes from
  * M5), so drawings are built untuned.
  */
-export function imageBuild(layout: Layout, target: Target, set: Settings, cam: Camera, note: (text: string) => void = () => {}, tuned = false, seenBefore?: Seen, masks?: MaskField, pins?: PlacedPin[]): { town: Town; blocks: Block[]; prediction: Prediction | null } {
+export function imageBuild(layout: Layout, target: Target, set: Settings, cam: Camera, note: (text: string) => void = () => {}, tuned = false, seenBefore?: Seen, masks?: MaskField, pins?: PlacedPin[]): { town: Town; blocks: Block[]; prediction: Prediction | null; pinsMade: string[] } {
   // Buildings add land use, and rendering can put roundabout islands in the parks.
-  const town: Town = { ...layout.town, green: [...layout.town.green], landuse: [...layout.town.landuse] };
+  const town: Town = { ...layout.town, green: [...layout.town.green], landuse: [...layout.town.landuse], pois: [...layout.town.pois] };
   const blocks = structuredClone(layout.blocks);
   const density = plotDensity(target, cam, set, localOf(masks, cam, 'buildingDensity'), localOf(masks, cam, 'imageDensity'));
   const floorplans = masks?.varies('imageFloorplans') ? masks : undefined;
   const guides = floorplans
     ? floorplans.peak('imageFloorplans') > 0 ? new FloorplanGuides(target, cam, (sx, sy) => floorplans.at('imageFloorplans', sx, sy)) : undefined
     : set.imageFloorplans > 0 ? new FloorplanGuides(target, cam, set.imageFloorplans) : undefined;
-  const buildingGround = (): BuildContext => ({ ...layout.context, set, density, guides, pins: pins ?? layout.context.pins, occ: layout.context.occ.clone(), laid: new Footprints() });
+  const ctx: BuildContext = { ...layout.context, set, density, guides, pins: pins ?? layout.context.pins, occ: layout.context.occ.clone(), laid: new Footprints() };
+  const recreation = reserveRecreation(town, ctx, blocks);
+  if (recreation.length) {
+    ctx.ground = new Ground(town);
+    for (const a of town.landuse) if (a.recreationPin) ctx.occ.fill([a.shape[0].pts]);
+  }
   let prediction: Prediction | null = null;
   let tunedFronts: Map<number, FrontageLot> | undefined;
   if (tuned) {
     // The streets take only ground left free by the block lots. Find the exact plots first so
     // the predictor changes real rows; the final placement checks every changed footprint again.
     const fronts: FrontageLot[] = [];
-    buildingsOf(blocks, buildingGround(), { record: fronts });
+    buildingsOf(blocks, { ...ctx, occ: ctx.occ.clone(), laid: new Footprints() }, { record: fronts });
     note('Tuning to the image');
     prediction = tune(blocks, layout.context.z, target, cam, set, layout.context.box, { seenBefore, frontages: fronts });
     tunedFronts = new Map(fronts.map((l) => [l.index, l]));
   }
   note('Putting up buildings');
-  const ctx = buildingGround();
   const built = buildingsOf(blocks, ctx, tunedFronts ? { tuned: tunedFronts } : undefined);
   town.buildings = [...built.buildings, ...layout.town.buildings];
   town.tagged = [...built.tagged, ...layout.town.tagged];
-  town.pois = [...built.pois, ...layout.town.pois];
+  town.pois = [...built.pois, ...town.pois];
   for (const b of layout.town.buildings) ctx.laid.add(b.shape[0].pts);
   for (const a of town.landuse) if (a.cls === 'railway') ctx.laid.add(a.shape[0].pts);
   town.pools = built.pools;
   town.landuse.push(...built.landuse);
   fieldBarns(town, ctx);
-  amenitiesOf(town, ctx);
+  const pinsMade = amenitiesOf(town, ctx, recreation);
   note('Planting trees');
   town.trees = treesOf(blocks, built.landuse.filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   town.density = { built: [], shops: [] };
@@ -309,7 +316,7 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   town.nearby = { landuse: town.landuse, pois: town.pois, numbers: [], helipads: [], ways: town.ways };
   // Drawings shape heights afterwards, on a copy, with the masks' own strengths.
   imageHeights(town, target, cam, set, ctx, set.imageRelief > 0 ? masks : undefined);
-  return { town, blocks, prediction };
+  return { town, blocks, prediction, pinsMade };
 }
 
 /** A town laid out and built in one go, untuned unless asked: for calibration and tests. */

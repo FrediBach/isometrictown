@@ -128,6 +128,12 @@ export class Camera {
     return [xr * this.cb + yr * this.sb, -xr * this.sb + yr * this.cb];
   }
 
+  /** The printable panel containing a ground point, or -1 in a margin, gap or beyond the wall. */
+  panelAtGround(x: number, y: number): number {
+    const sx = this.sx(x, y), sy = this.sy(x, y, 0);
+    return this.panels.findIndex(([left, top, right, bottom]) => sx >= left && sx <= right && sy >= top && sy <= bottom);
+  }
+
   /** Depth of the ground seen at sheet row sy. */
   groundDepth(sy: number): number {
     return (-(sy - this.cy) / (this.s * this.sa)) * this.ca;

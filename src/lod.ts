@@ -35,6 +35,7 @@ export const LOD = {
   balconyRail: { m: 1.15, mm: 1, what: 'Balcony railing outline and uprights: perpendicular projected height; smaller railings keep only the top' },
   shutter: { m: 0.4, mm: 0.5, what: 'Shutter panels and centre seams: projected clear panel width after allowing for ink' },
   shopfront: { m: 2.3, mm: 1.15, what: 'Shop windows: height' },
+  shopWindow: { m: 2.3, mm: 0.7, what: 'Single display window at a pinned shop: height' },
   awning: { m: 1.3, mm: 0.6, what: 'Striped awnings: depth' },
   wallTop: { m: 0.35, mm: 0.8, what: 'Tops of roofless walls: thickness, drawn up to two and a half times as thick to read' },
   rubble: { m: 2, mm: 1, what: 'Heaps of rubble at the foot of ruined walls: width' },

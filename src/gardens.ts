@@ -8,7 +8,7 @@ import { hash } from './rng';
 import { GREENERY, LINEWORK } from './settings';
 import { walk } from './streets';
 import type { StyleId } from './styles';
-import type { Building, Town, Way } from './tiles';
+import type { Building, Controls, Town, Way } from './tiles';
 import { LEAVES, parkedCar, stepsGone, wreckTwist } from './decay';
 
 /**
@@ -404,11 +404,12 @@ export function hedgerows(B: Build, paper: Paper, G: Ground, M: Masks): Tree[] {
 const AVENUE_CLASSES = new Set(['primary', 'secondary', 'tertiary', 'minor']);
 
 /** Trees along main roads, on the pavement, where there's room before the houses. */
-export function streetTrees(B: Build, paper: Paper, ways: Way[], M: Masks): Tree[] {
+export function streetTrees(B: Build, paper: Paper, ways: Way[], M: Masks, crossings?: Controls['crossings']): Tree[] {
   const { cam, set, style } = B;
   const out: Tree[] = [];
   const chance = AVENUES[style.id] * Math.min(1, set.trees / 0.7);
   if (set.trees <= 0 || !chance) return out;
+  const pinned = crossings?.filter(c => c.pinned);
   const clear = (x: number, y: number) => {
     const sx = cam.sx(x, y);
     const sy = cam.sy(x, y, 0);
@@ -422,6 +423,8 @@ export function streetTrees(B: Build, paper: Paper, ways: Way[], M: Masks): Tree
     if (hash(m0, m1, set.seed, 530) >= (w.cls === 'minor' ? chance * 0.5 : chance)) continue;
     const off = w.width / 2 + 1.5;
     walk(p, 5, 9, 5, (x, y, ux, uy) => {
+      // Leave a gap in the avenue for a requested zebra, including the crowns at either end.
+      if (pinned?.length && pinned.some(c => Math.hypot(c.x - x, c.y - y) <= 5)) return;
       for (const side of [1, -1]) {
         const nx = -uy * side;
         const ny = ux * side;

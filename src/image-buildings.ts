@@ -892,6 +892,7 @@ function pitchBy(school: number[], u: [number, number], c: BuildContext): number
   let bestD = Infinity;
   const v: [number, number] = [-u[1], u[0]];
   const fits = (q: number[], park: Shape) => {
+    if (!c.ground.clearOfRecreation(q)) return false;
     const ring = park[0].pts;
     for (let k = 0; k < 8; k += 2) if (!pointInRing(q[k], q[k + 1], ring) || toRing(q[k], q[k + 1], ring) < 2) return false;
     for (const hole of park.slice(1)) if (pointInRing(hole.pts[0], hole.pts[1], q) || [0, 2, 4, 6].some((k) => pointInRing(q[k], q[k + 1], hole.pts))) return false;

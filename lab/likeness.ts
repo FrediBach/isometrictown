@@ -2,9 +2,6 @@
  * The likeness lab: draws towns from pictures at a run of scales, headless, and scores how like
  * each picture the drawing is. `npm run likeness` drives it through `lab/likeness.mjs`.
  */
-import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-import { PNG } from 'pngjs';
 import { imageFeatures } from './image-features';
 import { imageScene, plausibility, type Picture } from '../src/image';
 import { TARGET_CELL } from '../src/image-read';
@@ -17,17 +14,10 @@ import { PALETTES } from '../src/palettes';
 import { plan, toSvg } from '../src/plot';
 import { render } from '../src/render';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings';
-import { PICTURES as synthetic } from '../test/support/pictures';
+import { fixturePicture, PICTURES as synthetic } from '../test/support/pictures';
 import { measure, type SheetStats } from './metrics';
 
-/** A real photograph and a transparent mark, checked in so the lab stays offline. */
-function fixture(name: string): Picture {
-  const { width: w, height: h, data } = PNG.sync.read(readFileSync(new URL(`./images/${name}.png`, import.meta.url)));
-  const id = createHash('sha256').update(`${w}x${h}:`).update(data).digest('hex').slice(0, 16);
-  return { id, name, w, h, rgba: new Uint8ClampedArray(data) };
-}
-
-export const PICTURES: Record<string, () => Picture> = { ...synthetic, astronaut: () => fixture('astronaut'), logo: () => fixture('logo') };
+export const PICTURES: Record<string, () => Picture> = { ...synthetic, astronaut: () => fixturePicture('astronaut'), logo: () => fixturePicture('logo') };
 export const SCALES = [1000, 2500, 5000, 8000];
 
 export type LikenessOptions = { tuned?: boolean; likeness?: number; relief?: number; buildingDensity?: number; density?: number; hatching?: number; contours?: number; floorplans?: number; townBias?: number; water?: number; districtSize?: number; streetSpacing?: number; neighbours?: number; roundabouts?: number; preserveSpace?: boolean; highlight?: number; pens?: string; sheet?: Settings['sheet']; detail?: number; penWidth?: number };

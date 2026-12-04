@@ -34,6 +34,9 @@ describe('layout', () => {
     expect(cam.panels).toHaveLength(6);
     expect(cam.panels[0]).toEqual([m, m, 297 - m, 210 - m - foot]);
     expect(cam.panels[5]).toEqual([2 * 327 + m, 240 + m, 2 * 327 + 297 - m, 240 + 210 - m - foot]);
+    expect(cam.panelAtGround(...cam.ground(350, 300))).toBe(4);
+    expect(cam.panelAtGround(...cam.ground(310, 100))).toBe(-1);
+    expect(cam.panelAtGround(...cam.ground(m / 2, 100))).toBe(-1);
     // One metre on the ground is as long on every sheet, and the camera is the one for the whole wall.
     const single = new Camera({ ...set, panelCols: 1, panelRows: 1 });
     expect(cam.s).toBe(single.s);

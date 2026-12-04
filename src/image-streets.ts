@@ -13,6 +13,7 @@
 import type { Camera } from './camera';
 import { pointInRing } from './geo';
 import { meet } from './image-check';
+import type { PlacedPin } from './image-pins';
 import type { Target } from './image-read';
 import { blur, BUILT, LABELS, type Label } from './image-tone';
 import { simplify, streamsOf, traceLines } from './image-water';
@@ -64,8 +65,8 @@ export type StreetSettings = Pick<Settings, 'likeness' | 'imageContours' | 'imag
   roundaboutsAt?: (x: number, y: number) => number;
   /** Streets follow image lines where masks set it, one value per target cell. */
   contours?: Float32Array;
-  /** Roundabouts pinned by hand: the junction nearest each, within `reach` m, becomes one. */
-  pins?: readonly { id: string; x: number; y: number }[];
+  /** Junction controls and crossings requested within `reach` metres of the pin. */
+  pins?: readonly Pick<PlacedPin, 'id' | 'kind' | 'x' | 'y'>[];
   reach?: number;
 };
 
@@ -245,7 +246,7 @@ function contourGuides(t: Target, strength: number | Float32Array): number[][] {
 
 /** What the streets come to: roads and paths as ways, the graph the roads form, turning circles, streams, and the town's cores, largest first. */
 export type Streets = { ways: Way[]; paths: Way[]; graph: Graph; circles: Shape[]; streams: Stream[]; cores: [number, number][]; roundabouts: Roundabout[]; controls: Controls;
-  /** Ids of the pinned roundabouts that were built. */
+  /** Ids of the street pins that got a site. */
   pinsMade: string[] };
 
 /** Lay out the streets over a land plan, following the target as `cam` sees it. */
@@ -580,7 +581,9 @@ export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettin
   // Junctions as real towns of the style control them: some become roundabouts, some get signals.
   const roundabouts: Roundabout[] = [];
   const signals: number[] = [];
+  const pinnedSignals: number[] = [];
   const pinsMade: string[] = [];
+  const onSheet = (x: number, y: number) => cam.panelAtGround(x, y) >= 0;
   {
     const deg = degrees(g);
     const N = g.nodes.length / 2;
@@ -588,33 +591,39 @@ export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettin
       const x = g.nodes[v * 2], y = g.nodes[v * 2 + 1];
       return deg[v] >= 3 && x >= z.x0 + 40 && y >= z.y0 + 40 && x <= x1 - 40 && y <= y1 - 40;
     };
-    // Each pinned roundabout takes the nearest junction within reach that no earlier pin took.
-    const forced = new Map<number, string>();
+    // Junction controls share the same sites, in pin order.
+    const forced = new Map<number, { id: string; control: 'signals' | 'roundabout' }>();
     for (const p of set.pins ?? []) {
+      if (p.kind !== 'signals' && p.kind !== 'roundabout') continue;
       let best = -1;
       let bd = set.reach ?? 0;
       for (let v = 0; v < N; v++) {
         const d = Math.hypot(g.nodes[v * 2] - p.x, g.nodes[v * 2 + 1] - p.y);
-        if (d < bd && !forced.has(v) && inside(v)) {
+        if (d < bd && !forced.has(v) && inside(v) && onSheet(g.nodes[v * 2], g.nodes[v * 2 + 1]) && !water(g.nodes[v * 2], g.nodes[v * 2 + 1])) {
           bd = d;
           best = v;
         }
       }
-      if (best >= 0) forced.set(best, p.id);
+      if (best >= 0) forced.set(best, { id: p.id, control: p.kind });
     }
     for (let v = 0; v < N; v++) {
       if (!inside(v)) continue;
       const [x, y] = [g.nodes[v * 2], g.nodes[v * 2 + 1]];
       const arms = g.edges.filter((e) => (e.a === v) !== (e.b === v)).map((e) => e.cls);
       const at = labelAt(x, y);
-      const control = forced.has(v) ? 'roundabout' : controlOf(arms, at < 0 ? undefined : LABELS[at], set.style, vary(x, y, 14950), set.roundaboutsAt ? set.roundaboutsAt(x, y) : set.roundabouts ?? 0);
-      if (control === 'signals') signals.push(x, y);
+      const pin = forced.get(v);
+      const control = pin?.control ?? controlOf(arms, at < 0 ? undefined : LABELS[at], set.style, vary(x, y, 14950), set.roundaboutsAt ? set.roundaboutsAt(x, y) : set.roundabouts ?? 0);
+      if (control === 'signals') {
+        if (pin) pinnedSignals.push(signals.length);
+        signals.push(x, y);
+        if (pin) pinsMade.push(pin.id);
+      }
       if (control !== 'roundabout') continue;
       const top = arms.reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a));
       const r = radiusOf(top, ROAD_WIDTH[top] ?? ROAD_WIDTH.minor, set.style, vary(x, y, 14951));
       const ring = makeRoundabout(g, v, r, top === 'service' ? 'minor' : top, water);
       if (ring) roundabouts.push(ring);
-      if (ring && forced.has(v)) pinsMade.push(forced.get(v)!);
+      if (ring && pin) pinsMade.push(pin.id);
     }
     compact(g);
   }
@@ -650,7 +659,10 @@ export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettin
     const at = labelAt(x, y);
     return at < 0 ? undefined : LABELS[at];
   };
-  const controls: Controls = { signals, crossings: crossingsOf(ways, signals, roundabouts, zoneAt, set.style, vary) };
+  const crossingPins = set.pins?.filter(p => p.kind === 'crossing');
+  const controls: Controls = { signals, crossings: crossingsOf(ways, signals, roundabouts, zoneAt, set.style, vary,
+    crossingPins?.length ? { pins: crossingPins, reach: set.reach ?? 0, made: pinsMade, onSheet } : undefined) };
+  if (pinnedSignals.length) controls.pinnedSignals = pinnedSignals;
   return { ways, paths, graph: g, circles, streams, cores: settlements.map(s => s.centre), roundabouts, controls, pinsMade };
 }
 

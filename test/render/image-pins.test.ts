@@ -80,6 +80,19 @@ describe('pins', () => {
     expect(s.streets.edges.length).toBeGreaterThan(plain.streets.edges.length);
   });
 
+  test('pinned lights and crossings belong to the street and report to the current pin ids', () => {
+    const lights = pin('signals', 0.8, 0.5);
+    const zebra = pin('crossing', 0.8, 0.5, { id: 'p2' });
+    const far = pin('crossing', -1, -1, { id: 'far' });
+    const s = imageScene(pic, { ...base, imagePins: [lights, zebra, far] });
+    expect(s.pins).toEqual({ p1: true, p2: true, far: false });
+    const [x, y] = groundOf(s, lights), reach = pinReach(base.scale);
+    const { signals, crossings } = s.town.controls!;
+    expect(signals.some((a, i) => i % 2 === 0 && Math.hypot(a - x, signals[i + 1] - y) < reach)).toBe(true);
+    expect(crossings.some(c => Math.hypot(c.x - x, c.y - y) < reach)).toBe(true);
+    expect(imageScene(pic, { ...base, imagePins: [{ ...lights, id: 'new' }, zebra, far] }).pins).toEqual({ new: true, p2: true, far: false });
+  });
+
   test('a landmark pin with no lot near it gets a site of its own, fronting a street', () => {
     // Open country and terraced rows have no lots; each kind is built beside the nearest street.
     for (const [kind, x] of [['worship', 0.1], ['hospital', 0.3], ['school', 0.55], ['townhall', 0.2]] as const) {
@@ -104,5 +117,22 @@ describe('pins', () => {
     expect(fire.streets).toBe(plain.streets);
     const park = imageScene(pic, { ...base, imagePins: [pin('park', 0.7, 0.5)] });
     expect(park.zones).not.toBe(plain.zones);
+  });
+
+  test('a shop pin uses the finished street frontages, and moving or hiding it keeps the street plan', () => {
+    const set: Settings = { ...base, sheet: 'a3', scale: 1000 };
+    const shop = pin('shop', 0.5, 0.5);
+    const plain = imageScene(pic, set);
+    const placed = imageScene(pic, { ...set, imagePins: [shop] });
+    expect(placed.streets).toBe(plain.streets);
+    expect(placed.pins).toEqual({ p1: true });
+    const [x, y] = groundOf(placed, shop);
+    expect(placed.town.pois.some(p => p.cls === 'shop' && Math.hypot(p.x - x, p.y - y) < pinReach(set.scale))).toBe(true);
+    const moved = imageScene(pic, { ...set, imagePins: [{ ...shop, x: -1, y: -1 }] });
+    expect(moved.streets).toBe(plain.streets);
+    expect(moved.pins).toEqual({ p1: false });
+    const hidden = imageScene(pic, { ...set, imagePins: [{ ...shop, off: true }] });
+    expect(hidden.pins).toBeUndefined();
+    expect(hidden.town.pois).toEqual(plain.town.pois);
   });
 });

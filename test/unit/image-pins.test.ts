@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { activePins, newPin, PIN_KIND_IDS, PIN_KINDS, PIN_RADIUS, pinsKey, placePins, validPins } from '@/image-pins';
+import { activePins, newPin, PIN_GROUPS, PIN_KIND_IDS, PIN_KINDS, PIN_RADIUS, pinsKey, placePins, validPins } from '@/image-pins';
 import { ENTRIES } from '@/catalogue';
 
 describe('pins', () => {
   test('every kind places a catalogue entry, and a ground kind names its zone', () => {
     const ids = new Set(ENTRIES.map((e) => e.id));
+    expect(PIN_GROUPS.flatMap(g => g.kinds).sort()).toEqual([...PIN_KIND_IDS].sort());
+    expect(validPins(PIN_KIND_IDS.map(k => newPin(k, []))).map(p => p.kind)).toEqual(PIN_KIND_IDS);
     for (const k of PIN_KIND_IDS) {
       expect(ids.has(PIN_KINDS[k].entry)).toBe(true);
       expect(PIN_KINDS[k].stage === 'zone').toBe(!!PIN_KINDS[k].zone);

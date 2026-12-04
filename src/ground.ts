@@ -58,7 +58,7 @@ const SAND_MM = 2.4;
 
 export type Sport = 'soccer' | 'tennis' | 'basketball' | 'track' | 'multi';
 export type Pitch = { rect: Rect; sport: Sport };
-export type Cover = { shape: Shape; code: number; rect: Rect };
+export type Cover = { shape: Shape; code: number; rect: Rect; pinnedOrchard?: boolean };
 
 export type Ground = {
   /** Per pixel: which texture the ground gets, 0 for none. */
@@ -111,7 +111,7 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
     const code = farmed === FIELD && B.set.abandon > 0 && left(B, 'fields', rect.cx, rect.cy, 9950, 0.6) ? MEADOW : farmed;
     const rings = a.shape.map((r) => r.pts);
     paper.fillMask(G.land, rings, code);
-    G.covers.push({ shape: a.shape, code, rect });
+    G.covers.push({ shape: a.shape, code, rect, pinnedOrchard: a.pinnedOrchard });
     if (farmed === FIELD || code === ORCHARD || code === VINEYARD) {
       paper.fillMask(G.farms, rings);
       G.farmShapes.push(a.shape);
@@ -120,6 +120,11 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
   const sporty = town.landuse.filter((a) => a.cls === 'pitch' || a.cls === 'track');
   const centres = sporty.map((a) => bestRect(a.shape[0].pts).rect);
   for (const a of town.landuse) {
+    if (a.cls === 'playground' && a.recreationPin) {
+      // Keep the trees and grass hatch off the play surface, as on the hard courts.
+      paper.fillMask(G.land, a.shape.map(r => r.pts), COURT);
+      continue;
+    }
     const yard = a.cls === 'parking' || a.cls === 'farmyard' || (B.set.source === 'image' && a.cls === 'railway');
     if (!yard && a.cls !== 'cemetery' && a.cls !== 'pitch' && a.cls !== 'track') continue;
     const { rect, fill } = bestRect(a.shape[0].pts);
@@ -586,12 +591,15 @@ function dotted(B: Build, paper: Paper, c: Cover, test: Test): void {
   const spacing = Math.max(6, B.cam.gap(1.8) / mmPer(B, -uy, ux));
   const dot = 0.35 / along;
   const period = Math.max(5, 1.2 / along);
-  rows(c.shape, c.rect, spacing, (ax, ay, bx, by, row) => {
+  const draw = () => rows(c.shape, c.rect, spacing, (ax, ay, bx, by, row) => {
     const len = Math.hypot(bx - ax, by - ay);
     for (let t = (row % 2) * period * 0.5 + dot; t < len - dot; t += period) {
       paper.line3(GREENERY, [ax + ux * t, ay + uy * t, 0, ax + ux * (t + dot), ay + uy * (t + dot), 0], test);
     }
   });
+  // Each dot stands for a tree in the planted orchard when the crowns cannot be drawn.
+  if (c.pinnedOrchard) paper.fine(draw);
+  else draw();
 }
 
 /** Vineyards: rows of vines on wires between stakes, or plain rows when small on paper. */

@@ -20,20 +20,35 @@ export type Building = { shape: Shape; h: number; min: number; guess?: boolean; 
  * Building tags from OpenStreetMap, at the building's centre. Image mode gives the same evidence
  * for the buildings it lays out, marked `from: 'image'` so they don't count as OSM tags.
  */
-export type Tagged = { x: number; y: number; building?: string; roof?: string; across?: boolean; from?: 'image' };
+export type Tagged = { x: number; y: number; building?: string; roof?: string; across?: boolean; from?: 'image'; shopSide?: [number, number] };
 export type WayKind = 'road' | 'rail' | 'path';
-/** `sub` is the OpenMapTiles subclass (tram, narrow_gauge, steps…), `service` the kind of service road (parking_aisle, driveway…). `streetTram` marks a shared tram corridor on both road and rail. */
 /** Junctions with traffic signals, as flat [x, y, …] at the street ends meeting there, and pedestrian crossings on the streets. */
-export type Controls = { signals: number[]; crossings: { x: number; y: number; kind: 'zebra' | 'signals' }[] };
+export type Controls = {
+  signals: number[];
+  /** Offsets in signals of the junctions chosen by hand. */
+  pinnedSignals?: number[];
+  crossings: { x: number; y: number; kind: 'zebra' | 'signals'; pinned?: true }[];
+};
+/** `sub` is the OpenMapTiles subclass (tram, narrow_gauge, steps…), `service` the kind of service road (parking_aisle, driveway…). `streetTram` marks a shared tram corridor on both road and rail. */
 export type Way = { pts: number[]; kind: WayKind; width: number; cls: string; sub?: string; service?: string; unpaved?: boolean; bridge?: boolean; oneway?: 1 | -1; streetTram?: boolean };
 /** A cable car, gondola, chair lift or drag lift. */
 export type Lift = { pts: number[]; cls: string };
 /** A point of interest, e.g. a place of worship with its religion as `sub`. */
-export type Poi = { x: number; y: number; cls: string; sub: string };
+export type Poi = {
+  x: number; y: number; cls: string; sub: string;
+  /** A bus stop with a shelter explicitly placed in the town. */
+  shelter?: boolean;
+  /** Along the forecourt or first camping pitch reserved by an image pin. */
+  pinAxis?: [number, number];
+};
 /** A land-use area such as residential or industrial. */
 export type Area = {
   shape: Shape;
   cls: string;
+  /** Fruit trees explicitly planted on this parcel by an image pin. */
+  pinnedOrchard?: boolean;
+  /** The image pin reserving this court, track or playground. */
+  recreationPin?: string;
   /** Road or track serving an image-mode quarry, in local metres. */
   quarryAccess?: [number, number];
 };

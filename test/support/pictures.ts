@@ -1,10 +1,19 @@
 /**
- * Pictures made in code for image mode, so the tests and the likeness lab need no image files.
- * Each stresses something different: a tone ramp, a blob, colour bands, oriented stripes, bright
- * lines that want to be streets, and a soft landscape.
+ * Offline image-mode fixtures shared by the tests and the likeness lab. The synthetic pictures
+ * cover gradients, colour bands, oriented stripes, bright lines and a soft landscape.
  */
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { PNG } from 'pngjs';
 import type { Picture } from '@/image';
 import { hash, patch } from '@/rng';
+
+/** A checked-in photograph or transparent logo with a stable content id. */
+export function fixturePicture(name: 'astronaut' | 'logo'): Picture {
+  const { width: w, height: h, data } = PNG.sync.read(readFileSync(new URL(`../../lab/images/${name}.png`, import.meta.url)));
+  const id = createHash('sha256').update(`${w}x${h}:`).update(data).digest('hex').slice(0, 16);
+  return { id, name, w, h, rgba: new Uint8ClampedArray(data) };
+}
 
 const W = 300;
 const H = 200;

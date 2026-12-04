@@ -89,3 +89,23 @@ test('crossings at a junction with signals have signals, and stand beyond the ke
     expect(Math.hypot(c.x, c.y)).toBeGreaterThanOrEqual(13 / 2 + 2.5 - 1e-9);
   }
 });
+
+test('crossing pins claim distinct street sites, keep clear of bridges and displace nearby automatic crossings', () => {
+  const way: Way = { pts: [0, 0, 140, 0], kind: 'road', width: 10, cls: 'tertiary' };
+  const made: string[] = [];
+  const pins = [{ id: 'first', x: 46, y: 2 }, { id: 'same', x: 45, y: 0 }, { id: 'next', x: 90, y: -1 }, { id: 'bridge', x: 45, y: 40 }];
+  const found = crossingsOf([way, { ...way, bridge: true, pts: [0, 40, 140, 40] }], [], [], () => 'blocks', 'central', () => 0,
+    { pins, reach: 8, made });
+  expect(made).toEqual(['first', 'next']);
+  expect(found).toEqual([{ x: 45, y: 0, kind: 'zebra', pinned: true }, { x: 90, y: 0, kind: 'zebra', pinned: true }]);
+});
+
+test('a crossing can use a short street on the sheet when the nearer street is off the page', () => {
+  const road: Way = { pts: [-18, -2, 18, -2], kind: 'road', width: 8, cls: 'minor' };
+  const made: string[] = [];
+  const crossings = crossingsOf([road, { ...road, pts: [-18, 6, 18, 6] }], [], [], () => 'suburb', 'central', () => 1, {
+    pins: [{ id: 'p1', x: 0, y: 0 }], reach: 15, made, onSheet: (_x, y) => y >= 0,
+  });
+  expect(made).toEqual(['p1']);
+  expect(crossings).toEqual([{ x: 0, y: 6, kind: 'zebra', pinned: true }]);
+});

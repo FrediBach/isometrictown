@@ -23,40 +23,64 @@ export type PinKind = {
   stage: PinStage;
   /** Ground kinds: the zone label the ground under the circle takes. */
   zone?: Label;
+  /** The land cover that must remain at the centre after the zone is divided into parcels and fringes. */
+  cover?: 'beach' | 'meadow' | 'orchard' | 'vineyard';
+  /** A selected ground pin where a new pin of this kind starts. */
+  host?: 'park' | 'meadow';
   /** What the panel says it does. */
   note: string;
+  /** Where to move a point pin that could not find a site. */
+  hint?: string;
 };
 
 /** The kinds of pin. */
-export type PinKindId = 'worship' | 'townhall' | 'school' | 'hospital' | 'fire' | 'roundabout' | 'park' | 'wood' | 'water' | 'square' | 'field' | 'allotments';
+export type PinKindId = keyof typeof kinds;
 
-/** Every kind of pin, in the order the panel lists them. */
-export const PIN_KINDS: Record<PinKindId, PinKind> = {
+const CROP_HINT = 'Try a larger circle or a different field. When two crops claim the same parcel, the later pin chooses its crop.';
+
+const kinds = {
   worship: { label: 'Place of worship', entry: 'kind-worship', stage: 'layout', note: 'A church, mosque or temple, as the style has it, on the lot nearest the pin, or on a site of its own beside the nearest street, with a churchyard where there is room.' },
   townhall: { label: 'Town hall', entry: 'town-hall-flags', stage: 'layout', note: 'The town hall, flag and all, on a site of its own beside the street nearest the pin. It takes the place of the one the town would put on its largest square.' },
   school: { label: 'School', entry: 'kind-civic', stage: 'layout', note: 'A school hall on the lot nearest the pin, or on a site of its own beside the nearest street, with a pitch in the park beside it if there is one.' },
   hospital: { label: 'Hospital', entry: 'hospital-helipads', stage: 'layout', note: 'A broad, flat-roofed hospital block on the lot nearest the pin, or on a site of its own beside the nearest street, with a helipad on the roof and an ambulance outside.' },
   fire: { label: 'Fire station', entry: 'emergency', stage: 'build', note: 'The nearest building of the right size becomes a fire station, with engines out in front.' },
-  roundabout: { label: 'Roundabout', entry: 'roundabouts', stage: 'layout', note: 'The junction nearest the pin becomes a roundabout, if it has the room.' },
+  roundabout: { label: 'Roundabout', entry: 'roundabouts', stage: 'layout', note: 'The junction nearest the pin becomes a roundabout, if it has the room.', hint: 'Try a junction with long, well-spaced approaches.' },
+  signals: { label: 'Traffic lights', entry: 'street-markings', stage: 'layout', note: 'Traffic lights and stop lines on the approaches to a nearby junction.', hint: 'Move the pin towards a junction where three or more streets meet.' },
+  crossing: { label: 'Pedestrian crossing', entry: 'street-markings', stage: 'layout', note: 'A marked crossing on a nearby street, clear of the junction itself.', hint: 'Try a street with room for a crossing beyond a junction or along a longer block.' },
+  shop: { label: 'Shop front', entry: 'shop-fronts', stage: 'build', note: 'A ground-floor shop facing the street.', hint: 'Try a street lined with houses or flats.' },
+  bus: { label: 'Bus shelter', entry: 'bus-stops', stage: 'build', note: 'A bus stop with a shelter at the kerb.', hint: 'Try a street with an open verge.' },
+  fuel: { label: 'Petrol station', entry: 'fuel', stage: 'build', note: 'A filling station beside a street, with a canopy over the pumps.', hint: 'Try a street with room beside it for a forecourt.' },
+  campsite: { label: 'Campsite', entry: 'campsites', stage: 'build', host: 'meadow', note: 'Camping pitches on open meadow. Select a meadow pin first to put the campsite there.', hint: 'Move the pin to open meadow, or place a meadow pin and add the campsite there.' },
+  playground: { label: 'Playground', entry: 'playgrounds', stage: 'build', host: 'park', note: 'A swing and slide in a park or on a small plot nearby.', hint: 'Try a clear patch of dry land.' },
+  tennis: { label: 'Tennis court', entry: 'pitches', stage: 'build', host: 'park', note: 'A marked tennis court with a net. Select a park pin first to put the court there.', hint: 'Try dry ground with room for a 26 × 14 m court between streets.' },
+  basketball: { label: 'Basketball court', entry: 'pitches', stage: 'build', host: 'park', note: 'A marked basketball court with hoops. Select a park pin first to put the court there.', hint: 'Try dry ground with room for a 30 × 17 m court between streets.' },
+  track: { label: 'Running track', entry: 'pitches', stage: 'build', host: 'park', note: 'An oval running track in a park or on a large open plot.', hint: 'Try a broad stretch of dry land with room for the 90 × 44 m track.' },
   park: { label: 'Park', entry: 'parks', stage: 'zone', zone: 'park', note: 'The ground under the circle becomes park, following the picture’s edges.' },
   wood: { label: 'Wood', entry: 'woods', stage: 'zone', zone: 'wood', note: 'The ground under the circle becomes woodland.' },
   water: { label: 'Pond or lake', entry: 'waves', stage: 'zone', zone: 'water', note: 'The ground under the circle becomes open water, with a shore round it.' },
   square: { label: 'Square', entry: 'plazas', stage: 'zone', zone: 'plaza', note: 'The ground under the circle becomes a paved square, which can then draw a church and the town hall beside it.' },
   field: { label: 'Fields', entry: 'fields', stage: 'zone', zone: 'field', note: 'The ground under the circle becomes farmland, cut into a patchwork of fields.' },
+  orchard: { label: 'Orchard', entry: 'orchards', stage: 'zone', zone: 'field', cover: 'orchard', note: 'The farm parcels under the circle grow rows of fruit trees. At smaller scales the rows show as dots.', hint: CROP_HINT },
+  vineyard: { label: 'Vineyard', entry: 'vineyards', stage: 'zone', zone: 'field', cover: 'vineyard', note: 'Rows of vines follow the farm parcels under the circle.', hint: CROP_HINT },
+  meadow: { label: 'Meadow', entry: 'meadows', stage: 'zone', zone: 'meadow', cover: 'meadow', note: 'The circle sets aside meadow, with grass tufts in the open ground.' },
+  sand: { label: 'Sandy beach', entry: 'sand', stage: 'zone', zone: 'sand', cover: 'beach', note: 'The ground under the circle becomes a stretch of sand.' },
   allotments: { label: 'Allotments', entry: 'allotments', stage: 'zone', zone: 'allot', note: 'The ground under the circle becomes allotment gardens.' },
-};
+} satisfies Record<string, PinKind>;
+/** Catalogue entries, placement stages and descriptions for every supported pin. */
+export const PIN_KINDS: Record<PinKindId, PinKind> = kinds;
 export const PIN_KIND_IDS = Object.keys(PIN_KINDS) as PinKindId[];
 
 /** The groups the panel lists the kinds in. */
 export const PIN_GROUPS: { caption: string; kinds: PinKindId[] }[] = [
   { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire'] },
-  { caption: 'Streets', kinds: ['roundabout'] },
-  { caption: 'Ground', kinds: ['park', 'wood', 'water', 'square', 'field', 'allotments'] },
+  { caption: 'Streets and shops', kinds: ['roundabout', 'signals', 'crossing', 'bus', 'fuel', 'shop'] },
+  { caption: 'Recreation', kinds: ['playground', 'tennis', 'basketball', 'track', 'campsite'] },
+  { caption: 'Ground', kinds: ['park', 'wood', 'water', 'sand', 'square', 'meadow', 'field', 'orchard', 'vineyard', 'allotments'] },
 ];
 
 /** A pin on the picture. */
 export type ImagePin = {
-  /** Stable name for the interface; the drawing never reads it. */
+  /** Stable name for editing and reporting the placement outcome. */
   id: string;
   kind: PinKindId;
   /** Where it stands, in fractions of the picture's width (x) and height (y). */
@@ -103,7 +127,8 @@ export const pinsAt = (pins: readonly PlacedPin[] | undefined, stage: PinStage) 
 
 /** A key for caching a stage: the pins it reads and where they stand, and nothing else. */
 export function pinsKey(pins: readonly ImagePin[] | undefined, stage: PinStage): string {
-  const out = activePins(pins).filter((p) => PIN_KINDS[p.kind].stage === stage).map((p) => [p.kind, p.x, p.y, ...(isGround(p.kind) ? [p.r, p.feather] : [])]);
+  // Point placements cache the ids that got a site. Ground outcomes are read from the finished land.
+  const out = activePins(pins).filter((p) => PIN_KINDS[p.kind].stage === stage).map((p) => [p.kind, p.x, p.y, ...(isGround(p.kind) ? [p.r, p.feather] : [p.id])]);
   return out.length ? JSON.stringify(out) : '';
 }
 

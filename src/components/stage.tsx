@@ -173,11 +173,16 @@ export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPic
     return () => ro.disconnect();
   }, [sheet, zoom]);
 
-  // Clicking a building tries another look for it; the SVG's own transform maps the click to sheet mm.
-  // Picking is by pointing only, a shortcut on top of the Seed section, which stays usable by keyboard.
+  // A click moves the pin being edited. Outside the editors it tries another look for a building.
   const pick = useRef(onPick);
   useLayoutEffect(() => {
-    pick.current = masking ? () => {} : onPick;
+    pick.current = (sx, sy) => {
+      if (masking) return;
+      if (!pinning) return onPick(sx, sy);
+      const { pins, selected, placed, onChange } = pinning;
+      const x = (sx - placed.x) / placed.w, y = (sy - placed.y) / placed.h;
+      onChange(pins.map(p => p.id === selected ? { ...p, x, y } : p));
+    };
   });
   useEffect(() => {
     const el = paper.current!;
@@ -199,7 +204,7 @@ export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPic
       <div ref={viewport} className={cn('perforated absolute inset-0', zoom === 'fit' ? 'grid place-items-center overflow-hidden' : 'grid place-items-start overflow-auto p-6')}>
         <div
           ref={paper}
-          title={result && !masking ? 'Click a building to try another look for it' : undefined}
+          title={result && !masking ? (pinning ? 'Click to move the selected pin here' : 'Click a building to try another look for it') : undefined}
           className={cn(
             'sheet relative cursor-crosshair transition-opacity duration-300',
             several ? 'overflow-visible' : cn('overflow-hidden', SHEET),

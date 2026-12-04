@@ -8,6 +8,7 @@ import { JUNCTIONS, type JunctionStyle } from './image-junction-data';
 import type { Graph, GraphEdge } from './image-streets';
 import { ROAD_WIDTH, type Controls, type Way } from './tiles';
 import type { Label } from './image-tone';
+import type { PlacedPin } from './image-pins';
 
 /** A roundabout laid into the street graph: its middle, centre-line radius, class and ring, closed. */
 export type Roundabout = { x: number; y: number; r: number; cls: string; pts: number[] };
@@ -22,6 +23,8 @@ const ARM_ANGLE = 60;
 /** Crossings stand at least this far in from the junction they serve, and 2.5 m beyond the kerb of the widest street there, m; those between junctions this far from any other. */
 const IN_FROM = 6;
 const APART = 45;
+/** Minimum distance between crossings on neighbouring approaches to a junction, m. */
+const ARM_CROSSING_GAP = 8;
 
 const reverse = (p: number[]) => {
   const out: number[] = [];
@@ -163,9 +166,11 @@ export function makeRoundabout(g: Graph, v: number, r: number, cls: string, wate
  * Where people cross the streets, and which crossings have signals: at each arm of a junction a
  * little way in, as often as real towns of the style mark one there, and between junctions at the
  * rate they do per kilometre of each class, `vary` choosing. Junctions with signals light their
- * crossings; a crossing between junctions has its own signals as often as real ones do.
+ * crossings; a crossing between junctions has its own signals as often as real ones do. Pins
+ * can claim these same sites before the usual spacing decides which automatic crossings stay.
  */
-export function crossingsOf(ways: Way[], signals: number[], roundabouts: Roundabout[], zoneAt: (x: number, y: number) => Label | undefined, style: string, vary: (x: number, y: number, salt: number) => number): Controls['crossings'] {
+export function crossingsOf(ways: Way[], signals: number[], roundabouts: Roundabout[], zoneAt: (x: number, y: number) => Label | undefined, style: string, vary: (x: number, y: number, salt: number) => number,
+    requests?: { pins: readonly Pick<PlacedPin, 'id' | 'x' | 'y'>[]; reach: number; made: string[]; onSheet?: (x: number, y: number) => boolean }): Controls['crossings'] {
   const h = habits(style);
   const lit = (x: number, y: number) => {
     for (let k = 0; k < signals.length; k += 2) if (Math.hypot(signals[k] - x, signals[k + 1] - y) < 1) return true;
@@ -185,6 +190,10 @@ export function crossingsOf(ways: Way[], signals: number[], roundabouts: Roundab
   }
   const onRing = (x: number, y: number) => roundabouts.some((o) => Math.abs(Math.hypot(o.x - x, o.y - y) - o.r) < 1);
   const out: Controls['crossings'] = [];
+  const midBlock = requests && new Set<Controls['crossings'][number]>();
+  type Site = Controls['crossings'][number] & { spacing: number };
+  const sites: Site[] = [];
+  const fallback: Site[] = [];
   const near = (x: number, y: number, d: number) => out.some((c) => Math.hypot(c.x - x, c.y - y) < d);
   for (const w of ways) {
     if (w.kind !== 'road' || w.bridge || w.pts.length < 4 || onRing(w.pts[2], w.pts[3])) continue;
@@ -215,17 +224,49 @@ export function crossingsOf(ways: Way[], signals: number[], roundabouts: Roundab
       const [x, y] = at(d);
       const zone = zoneOf(zoneAt(x, y));
       const chance = signalled ? h.crossAtSignals[rank] : (h.crossAtJunction[zone]?.[rank] ?? 0);
-      if (vary(x, y, 14952) >= chance || near(x, y, 8)) continue;
+      if (requests && w.cls !== 'service') sites.push({ x, y, kind: signalled ? 'signals' : 'zebra', spacing: ARM_CROSSING_GAP });
+      if (vary(x, y, 14952) >= chance || near(x, y, ARM_CROSSING_GAP)) continue;
       out.push({ x, y, kind: signalled ? 'signals' : 'zebra' });
     }
     // Between junctions, at the learnt rate per kilometre, spaced along the street.
     const zone = zoneOf(zoneAt(...at(L / 2)));
     const perKm = h.crossPerKm[zone]?.[rank] ?? 0;
+    // Even a short street can take a requested crossing midway along a clear stretch.
+    // Keep the junction approaches and regular crossing sites as the first choice.
+    if (requests && w.cls !== 'service' && L >= 2 * IN_FROM + 4) {
+      const [x, y] = at(L / 2);
+      fallback.push({ x, y, kind: 'zebra', spacing: APART });
+    }
     for (let d = APART; d < L - APART; d += APART) {
       const [x, y] = at(d);
+      if (requests && w.cls !== 'service') sites.push({ x, y, kind: 'zebra', spacing: APART });
       if (vary(x, y, 14953) >= (perKm * APART) / 1000 || near(x, y, APART)) continue;
       out.push({ x, y, kind: vary(x, y, 14954) < h.signalsBetween[rank] ? 'signals' : 'zebra' });
+      midBlock?.add(out[out.length - 1]);
     }
+  }
+  if (requests) {
+    const claimed: Site[] = [];
+    const free = (x: number, y: number, spacing: number) => claimed.every(s => Math.hypot(s.x - x, s.y - y) >= Math.max(s.spacing, spacing));
+    for (const p of requests.pins) {
+      let best: Site | undefined, distance = requests.reach;
+      for (const choices of [sites, fallback]) {
+        for (const site of choices) {
+          const d = Math.hypot(site.x - p.x, site.y - p.y);
+          if (d < distance && (!requests.onSheet || requests.onSheet(site.x, site.y)) && free(site.x, site.y, site.spacing)) {
+            best = site;
+            distance = d;
+          }
+        }
+        if (best) break;
+      }
+      if (best) {
+        claimed.push(best);
+        requests.made.push(p.id);
+      }
+    }
+    // A requested crossing takes the place of any automatic one on the same approach.
+    return [...claimed.map(({ x, y, kind }) => ({ x, y, kind, pinned: true as const })), ...out.filter(c => free(c.x, c.y, midBlock?.has(c) ? APART : ARM_CROSSING_GAP))];
   }
   return out;
 }

@@ -28,7 +28,7 @@ type Props = {
 type Found = { names: string[]; strokes: number; ink: number; count: number | null; present: boolean | null };
 
 const MATCHERS = new Map(ENTRIES.map((e) => [e.id, (e.strokes ?? []).map(matcher)]));
-const BY_ID = new Map(ENTRIES.map((e) => [e.id, e]));
+const ENTRY_PINS = new Map(ENTRIES.map(e => [e.id, PIN_KIND_IDS.filter(k => PIN_KINDS[k].entry === e.id)]));
 const SOURCE_FILTERS: ('all' | Source)[] = ['all', 'map', 'tags', 'inferred', 'invented'];
 
 /** Every entry against the drawing on show: which strokes and how many of it there are. */
@@ -69,7 +69,7 @@ function absence(e: Entry, set: Settings): string {
   const layer = entryLayer(e);
   const small = (e.lod ?? []).map((r) => [r, showsFrom(set, r, layer)] as const).filter(([, from]) => from < set.scale);
   if (small.length && small.length === (e.lod ?? []).length) return `Too small at ${scale(set.scale)}: a typical one shows from ${scale(Math.max(...small.map(([, f]) => f)))} at this Detail and pen.`;
-  return 'None in this view. The map may have none here, or the seed placed none.';
+  return set.source === 'image' ? 'None visible in this drawing.' : 'None in this view. The map may have none here, or the seed placed none.';
 }
 
 const results = new WeakMap<RenderResult, number>();
@@ -84,10 +84,11 @@ const idOf = (r: RenderResult) => {
 export function CatalogueDialog({ open, onOpenChange, result, set, onStrokes, onPin }: Props) {
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<'all' | Source>('all');
-  const [onlyHere, setOnlyHere] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'drawing' | 'pinnable'>('all');
   const [selected, setSelected] = useState(ENTRIES[0].id);
   const [view, setView] = useState<'near' | 'sheet'>('near');
   const q = useDeferredValue(query.trim().toLowerCase());
+  const imageMode = set.source === 'image';
 
   const found = useMemo(() => (open ? survey(result, set) : null), [open, result, set]);
   const url = useSvgUrl(open ? result : null);
@@ -95,21 +96,23 @@ export function CatalogueDialog({ open, onOpenChange, result, set, onStrokes, on
     () =>
       ENTRIES.filter((e) => {
         if (source !== 'all' && !e.source.includes(source)) return false;
-        if (onlyHere && !found?.get(e.id)?.present) return false;
+        if (filter === 'drawing' && !found?.get(e.id)?.present) return false;
+        const pins = imageMode ? ENTRY_PINS.get(e.id) : undefined;
+        if (imageMode && filter === 'pinnable' && !pins?.length) return false;
         if (!q) return true;
-        return `${e.name} ${e.what} ${e.how} ${e.regions ?? ''}`.toLowerCase().includes(q);
+        return `${e.name} ${e.what} ${e.how} ${e.regions ?? ''}`.toLowerCase().includes(q)
+          || !!pins?.some(k => PIN_KINDS[k].label.toLowerCase().includes(q));
       }),
-    [q, source, onlyHere, found],
+    [q, source, filter, found, imageMode],
   );
   const here = found ? [...found.values()].filter((f) => f.present).length : 0;
-  const entry = BY_ID.get(selected) ?? ENTRIES[0];
-  const f = found?.get(entry.id);
+  const entry = visible.find(e => e.id === selected) ?? visible[0];
 
   const list = useRef<HTMLDivElement>(null);
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
-    const i = visible.findIndex((v) => v.id === selected);
+    const i = visible.indexOf(entry);
     const next = visible[Math.max(0, Math.min(visible.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
     if (!next) return;
     setSelected(next.id);
@@ -122,7 +125,7 @@ export function CatalogueDialog({ open, onOpenChange, result, set, onStrokes, on
         <DialogHeader className="flex-row items-end justify-between gap-4 border-b border-input bg-card px-6 py-4 pr-14 text-left">
           <div>
             <DialogTitle className="text-lg leading-tight font-semibold tracking-[-0.02em]">Catalogue</DialogTitle>
-            <DialogDescription className="mt-1 text-[13px] text-muted-foreground">Everything the drawing finds in the map, works out from it, or makes up.</DialogDescription>
+            <DialogDescription className="mt-1 text-[13px] text-muted-foreground">{imageMode ? 'Explore the drawing or choose something to pin to the picture.' : 'Everything the drawing finds in the map, works out from it, or makes up.'}</DialogDescription>
           </div>
           <span className="readout shrink-0 text-[11px] text-muted-foreground max-[640px]:hidden">{result ? `${here} of ${ENTRIES.length} in this drawing` : `${ENTRIES.length} entries`}</span>
         </DialogHeader>
@@ -147,16 +150,27 @@ export function CatalogueDialog({ open, onOpenChange, result, set, onStrokes, on
                     ))}
                   </SelectContent>
                 </Select>
-                <button
+                {imageMode ? (
+                  <Select value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
+                    <SelectTrigger aria-label="Show entries" className="h-8 min-w-0 flex-1 rounded-md bg-card text-[13px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-md">
+                      <SelectItem value="all">All entries</SelectItem>
+                      <SelectItem value="pinnable">Can pin</SelectItem>
+                      <SelectItem value="drawing" disabled={!result}>In drawing</SelectItem>
+                    </SelectContent>
+                  </Select>
+                ) : <button
                   type="button"
-                  aria-pressed={onlyHere}
+                  aria-pressed={filter === 'drawing'}
                   disabled={!result}
-                  onClick={() => setOnlyHere(!onlyHere)}
+                  onClick={() => setFilter(filter === 'drawing' ? 'all' : 'drawing')}
                   className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-input bg-card px-2.5 text-[13px] outline-none hover:border-foreground/50 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
                 >
-                  <Lamp on={onlyHere} />
+                  <Lamp on={filter === 'drawing'} />
                   In drawing
-                </button>
+                </button>}
               </div>
             </div>
             <div ref={list} role="listbox" aria-label="Catalogue entries" onKeyDown={move} className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-4">
@@ -200,7 +214,7 @@ export function CatalogueDialog({ open, onOpenChange, result, set, onStrokes, on
             </div>
           </div>
 
-          <Detail key={entry.id} entry={entry} found={f} result={result} url={url} set={set} open={open} view={view} onView={setView} onStrokes={onStrokes} onPin={onPin} />
+          {entry && <Detail key={entry.id} entry={entry} found={found?.get(entry.id)} result={result} url={url} set={set} open={open} view={view} onView={setView} onStrokes={onStrokes} onPin={onPin} />}
         </div>
       </DialogContent>
     </Dialog>
@@ -282,8 +296,8 @@ function Rules({ rules, set, layer }: { rules: NonNullable<Entry['lod']>; set: S
 function Detail({ entry: e, found: f, result, url, set, open, view, onView, onStrokes, onPin }: DetailProps) {
   const group = GROUPS.find((g) => g.id === e.group)!;
   // Image mode can be told where to put some things: the kinds of pin that place this one.
-  const pinnable = set.source === 'image' ? PIN_KIND_IDS.filter((k) => PIN_KINDS[k].entry === e.id) : [];
-  const pinned = set.imagePins.filter((p) => pinnable.includes(p.kind)).length;
+  const pinnable = set.source === 'image' ? ENTRY_PINS.get(e.id)! : [];
+  const pinned = set.imagePins.filter((p) => PIN_KINDS[p.kind].entry === e.id).length;
 
   return (
     <div className="min-h-0 overflow-y-auto px-7 pt-5 pb-8 max-[640px]:px-4">
@@ -311,19 +325,20 @@ function Detail({ entry: e, found: f, result, url, set, open, view, onView, onSt
           <div className={ROW}>
             <dt className={DT}>Pin one</dt>
             <dd className="m-0 flex flex-col items-start gap-2 text-[13.5px]">
-              <span className="max-w-[68ch] text-pretty">{pinnable.map((k) => PIN_KINDS[k].note).join(' ')} {pinned ? `This drawing has ${plural(pinned, 'pin')} for it.` : ''}</span>
-              <span className="flex flex-wrap gap-1.5">
-                {pinnable.map((k) => {
-                  const Icon = PIN_ICONS[k];
-                  return (
-                    <button key={k} type="button" disabled={!onPin} onClick={() => onPin?.(k)} aria-label={`Pin ${PIN_KINDS[k].label.toLowerCase()} to the picture`} title="Pin it to the middle of the picture, then drag it where you want it" className="flex h-8 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-[13px] outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:text-muted-foreground">
+              {pinnable.map((k) => {
+                const Icon = PIN_ICONS[k];
+                return (
+                  <div key={k} className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <button type="button" disabled={!onPin} onClick={() => onPin?.(k)} aria-label={`Pin ${PIN_KINDS[k].label.toLowerCase()} to the picture`} title="Place on the drawing, then click or drag to move it" className="flex h-8 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-[13px] outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:text-muted-foreground">
                       <Icon aria-hidden />
                       {PIN_KINDS[k].label}
                     </button>
-                  );
-                })}
-              </span>
-              {!onPin && <span className="text-[12px] text-muted-foreground">{`Choose an image first. A drawing keeps at most ${PINS_MAX} pins.`}</span>}
+                    <span className="min-w-[min(20ch,100%)] flex-1 text-pretty">{PIN_KINDS[k].note}</span>
+                  </div>
+                );
+              })}
+              {pinned > 0 && <span className="text-[12px] text-muted-foreground">{plural(pinned, 'pin')} in this drawing.</span>}
+              {!onPin && <span className="text-[12px] text-muted-foreground">{set.imagePins.length >= PINS_MAX ? `All ${PINS_MAX} pins are in use. Remove a pin to add another.` : 'Choose an image to add a pin.'}</span>}
             </dd>
           </div>
         )}

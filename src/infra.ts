@@ -815,17 +815,19 @@ export function markings(B: Build, paper: Paper, ways: Way[], M: Masks, controls
     paper.line3(LINEWORK, [ax, ay, 0, bx, by, 0], test);
   };
   /** Zebra stripes across a street `width` wide at a point, where at least three show clear of each other. */
-  const zebra = (x: number, y: number, ux: number, uy: number, width: number) => {
+  const zebra = (x: number, y: number, ux: number, uy: number, width: number, pinned = false) => {
     const cam = B.cam;
     const dx = cam.sx(x + ux, y + uy) - cam.sx(x, y);
     const dy = cam.sy(x + ux, y + uy, 0) - cam.sy(x, y, 0);
     const along = Math.hypot(dx, dy);
-    if (!shows(cam, LOD.zebra, 3 * along / cam.s) || 3 * along < 2 * cam.nib) return;
+    // A requested crossing can use longer stripes, up to the width of a broad pedestrian crossing.
+    const length = pinned ? Math.max(3, Math.min(4.5, cam.gap(1) / along)) : 3;
+    if (!shows(cam, LOD.zebra, length * along / cam.s) || length * along < 2 * cam.nib) return;
     const nx = cam.sx(x - uy, y + ux) - cam.sx(x, y);
     const ny = cam.sy(x - uy, y + ux, 0) - cam.sy(x, y, 0);
     const across = Math.abs(dx * ny - dy * nx) / along;
     if (across < 1e-9) return;
-    const step = Math.max(1.3, cam.gap(0.8) / across, 2 * cam.nib / across);
+    const step = Math.max(1.3, cam.gap(pinned ? 0.65 : 0.8) / across, 2 * cam.nib / across);
     const count = Math.floor((width - 2) / step) + 1;
     // Keep a centred group with clear paper between stripes; a pair no longer reads as a crossing.
     if (count < 3) return;
@@ -833,8 +835,8 @@ export function markings(B: Build, paper: Paper, ways: Way[], M: Masks, controls
     for (let i = 0; i < count; i++) {
       const v = (i - (count - 1) / 2) * step;
       const [ax, ay, bx, by] = place(x, y, ux, uy, [
-        [-1.5, v],
-        [1.5, v],
+        [-length / 2, v],
+        [length / 2, v],
       ]);
       if (B.set.abandon > 0 && left(B, 'paint', (ax + bx) / 2, (ay + by) / 2, 9844, 0.7)) continue;
       paper.line3(LINEWORK, [ax, ay, 0, bx, by, 0], test);
@@ -884,9 +886,14 @@ export function markings(B: Build, paper: Paper, ways: Way[], M: Masks, controls
       zebra(x, y, ux, uy, w.width);
     }
   }
-  if (!controls || !shows(B.cam, LOD.zebra)) return;
+  if (!controls) return;
+  const fullControls = shows(B.cam, LOD.zebra);
+  // At coarser scales keep requested signals while their posts are legible. Each requested
+  // crossing measures its stripes against the pen in the direction of its own road.
+  const pinnedSignals = controls.pinnedSignals ?? [];
+  if (!fullControls && !pinnedSignals.length && !controls.crossings.some(c => c.pinned)) return;
   // Placed signals and crossings: lights and stop lines on every street into a junction with signals.
-  const sig = controls.signals;
+  const sig = fullControls ? controls.signals : pinnedSignals.flatMap(i => controls.signals.slice(i, i + 2));
   const signalled = (x: number, y: number, d: number) => {
     for (let k = 0; k < sig.length; k += 2) if (Math.hypot(sig[k] - x, sig[k + 1] - y) < d) return true;
     return false;
@@ -917,6 +924,7 @@ export function markings(B: Build, paper: Paper, ways: Way[], M: Masks, controls
     }
   }
   for (const c of controls.crossings) {
+    if (!fullControls && !c.pinned) continue;
     // The street the crossing is on, and its direction there.
     let best = 1;
     let found: [number, number, number] | null = null;
@@ -935,7 +943,7 @@ export function markings(B: Build, paper: Paper, ways: Way[], M: Masks, controls
     }
     if (!found) continue;
     const [ux, uy, width] = found;
-    zebra(c.x, c.y, ux, uy, width);
+    zebra(c.x, c.y, ux, uy, width, c.pinned);
     // Signals of its own between junctions: a light and a stop line before it for each direction.
     if (c.kind !== 'signals' || signalled(c.x, c.y, 15)) continue;
     for (const dir of [1, -1]) {

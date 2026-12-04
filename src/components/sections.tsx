@@ -22,7 +22,7 @@ import { ImageWell } from './image-well';
 import { activeMasks, mainValue } from '../image-masks';
 import { MaskPanel } from './mask-panel';
 import { PinPanel } from './pin-panel';
-import type { PinOutcomes } from '../image-pins';
+import type { PinKindId, PinOutcomes } from '../image-pins';
 import { InviteDialog } from './invite-dialog';
 import { PANEL_GAP_MAX, PANELS_MAX } from '../panels';
 import { LocatorMap } from './locator-map';
@@ -48,11 +48,12 @@ type SourceSectionProps = {
   /** The image-mode pin being edited, if any, and what became of each pin in the drawing on show. */
   pin: string | null;
   onPin: (id: string | null) => void;
+  onAddPin?: (kind: PinKindId) => void;
   pinOutcomes?: PinOutcomes;
 };
 
 /** Where the town comes from: a place on the map, or an image it is laid out to look like. */
-export function SourceSection({ onGoTo, onMapMove, onMapReady, onSource, picture, onFile, mask, onMask, pin, onPin, pinOutcomes }: SourceSectionProps) {
+export function SourceSection({ onGoTo, onMapMove, onMapReady, onSource, picture, onFile, mask, onMask, pin, onPin, onAddPin, pinOutcomes }: SourceSectionProps) {
   const { set } = useSettings();
   const image = set.source === 'image';
   const [unlocked, setUnlocked] = useState(imageUnlocked);
@@ -87,7 +88,7 @@ export function SourceSection({ onGoTo, onMapMove, onMapReady, onSource, picture
           ? <ImageSource picture={picture} onFile={onFile} />
           : <PlaceSection onGoTo={onGoTo} onMapMove={onMapMove} onMapReady={onMapReady} />}
       </FoldingSection>
-      {image && <ImageSections picture={picture} mask={mask} onMask={onMask} pin={pin} onPin={onPin} pinOutcomes={pinOutcomes} />}
+      {image && <ImageSections picture={picture} mask={mask} onMask={onMask} pin={pin} onPin={onPin} onAddPin={onAddPin} pinOutcomes={pinOutcomes} />}
     </>
   );
 }
@@ -113,7 +114,7 @@ function ImageSource({ picture, onFile }: Pick<SourceSectionProps, 'picture' | '
   );
 }
 
-function ImageSections({ picture, mask, onMask, pin, onPin, pinOutcomes }: Pick<SourceSectionProps, 'picture' | 'mask' | 'onMask' | 'pin' | 'onPin' | 'pinOutcomes'>) {
+function ImageSections({ picture, mask, onMask, pin, onPin, onAddPin, pinOutcomes }: Pick<SourceSectionProps, 'picture' | 'mask' | 'onMask' | 'pin' | 'onPin' | 'onAddPin' | 'pinOutcomes'>) {
   const { set, change } = useSettings();
   const count = set.imageMasks.length;
   const pins = set.imagePins.length;
@@ -127,7 +128,7 @@ function ImageSections({ picture, mask, onMask, pin, onPin, pinOutcomes }: Pick<
         <MaskPanel picture={picture.picture} selected={mask} onSelect={onMask} />
       </FoldingSection>
       <FoldingSection index={3} title="Pins" summary={`${pins} ${pins === 1 ? 'pin' : 'pins'}${missed ? `, ${missed} with no room` : ''}`}>
-        <PinPanel picture={picture.picture} selected={pin} onSelect={onPin} outcomes={pinOutcomes} />
+        <PinPanel selected={pin} onSelect={onPin} onAdd={onAddPin} outcomes={pinOutcomes} />
       </FoldingSection>
       <FoldingSection index={4} title="Image tone" summary={`${FORMAT.likeness(set.likeness)} likeness`}>
         <NumberSetting name="imageLight" label="Brightness" min={-1} max={1} step={0.05} />

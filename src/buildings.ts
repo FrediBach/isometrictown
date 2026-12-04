@@ -121,7 +121,7 @@ export function runs(ring: Ring, z: number, keep: (i: number) => boolean, pen: n
 }
 
 /** `shop` is the direction of the street: walls facing it get shop fronts on the ground floor. */
-export type PrismOptions = { roof: boolean; windows: boolean; pen: number; topPen?: number; shop?: [number, number]; balconies?: 0 | 1 | 2; street?: [number, number]; door?: boolean; shutters?: number; facade?: Facade };
+export type PrismOptions = { roof: boolean; windows: boolean; pen: number; topPen?: number; shop?: [number, number]; pinnedShop?: boolean; balconies?: 0 | 1 | 2; street?: [number, number]; door?: boolean; shutters?: number; facade?: Facade };
 
 /**
  * Walls and an optional flat roof over footprint rings, from z0 to z1. Where a wall is a
@@ -159,8 +159,10 @@ export function prism(B: Build, rings: WallRing[], z0: number, z1: number, o: Pr
       if (zb >= z1 - 0.3) continue;
       front[i] = 1;
       const len = Math.hypot(bx - ax, by - ay);
-      const shop = !!o.shop && shows(cam, LOD.shopfront) && zb === 0 && len >= 3.5 && z1 > SHOP_H + 0.5 && ((by - ay) * o.shop[0] - (bx - ax) * o.shop[1]) / len > 0.55;
-      if (shop) tagLines(B, undefined, out, () => shopfront(B, ax, ay, bx, by, len, out), 'shopfront');
+      const shop = !!o.shop && zb === 0 && len >= 3.5 && z1 > (o.pinnedShop ? 2.8 : SHOP_H + 0.5)
+        && shows(cam, o.pinnedShop ? LOD.shopWindow : LOD.shopfront)
+        && ((by - ay) * o.shop[0] - (bx - ax) * o.shop[1]) / len > 0.55;
+      if (shop) tagLines(B, undefined, out, () => shopfront(B, ax, ay, bx, by, len, out, z1), 'shopfront');
       if (o.windows && set.windows && len >= 2.4) {
         // French balconies run along the street front only.
         const toStreet = o.street ? ((by - ay) * o.street[0] - (bx - ax) * o.street[1]) / len > 0.55 : false;
@@ -240,7 +242,7 @@ function windows(B: Build, w: Wall, fa: Facade, out: Solid): void {
 }
 
 /** A shop front along a wall: wide windows, and striped awnings over most of them. */
-function shopfront(B: Build, ax: number, ay: number, bx: number, by: number, len: number, out: Solid): void {
+function shopfront(B: Build, ax: number, ay: number, bx: number, by: number, len: number, out: Solid, height: number): void {
   const cols = Math.max(1, Math.floor(len / 4.2));
   const bay = len / cols;
   const dx = (bx - ax) / len;
@@ -249,6 +251,12 @@ function shopfront(B: Build, ax: number, ay: number, bx: number, by: number, len
   const nx = dy;
   const ny = -dx;
   const P = (u: number, n: number, z: number) => [ax + dx * u + nx * n, ay + dy * u + ny * n, z];
+  // A pinned shop keeps one wide display window while the fascia and separate bays would merge.
+  if (height <= SHOP_H + 0.5 || !shows(B.cam, LOD.shopfront)) {
+    const inset = Math.min(len / 5, 1);
+    out.lines.push({ pen: LINEWORK, pts: [...P(inset, 0, 0.4), ...P(len - inset, 0, 0.4), ...P(len - inset, 0, 2.7), ...P(inset, 0, 2.7)], closed: true });
+    return;
+  }
   out.lines.push({ pen: LINEWORK, pts: [...P(0, 0, SHOP_H - 0.25), ...P(len, 0, SHOP_H - 0.25)] });
   for (let c = 0; c < cols; c++) {
     const m = (c + 0.5) * bay;
@@ -536,11 +544,11 @@ function hasDoor(info: Info | undefined): boolean {
 /** Wall options that come from what we know of the building: shops, balconies, doors, shutters and its window scheme. */
 function fronts(info: Info | undefined): Omit<PrismOptions, 'roof' | 'windows' | 'pen'> {
   if (!info) return {};
-  return { shop: shopSide(info), balconies: info.balconies, street: info.toStreet, door: hasDoor(info), shutters: info.shutters, facade: info.facade };
+  return { shop: shopSide(info), pinnedShop: !!info.pinnedShop, balconies: info.balconies, street: info.toStreet, door: hasDoor(info), shutters: info.shutters, facade: info.facade };
 }
 
 function shopSide(info: Info | undefined): [number, number] | undefined {
-  return info?.shop ? info.toStreet : undefined;
+  return info?.pinnedShop ?? (info?.shop ? info.toStreet : undefined);
 }
 
 /** All the solids for one building: the building itself and anything on its roof. */

@@ -1,16 +1,19 @@
 import type { Camera } from './camera';
+import { pointInRing } from './geo';
 import type { Occupancy } from './image-blocks';
 import { containsSite, Ground, Index } from './image-check';
+import type { PlacedPin } from './image-pins';
 import { toneAt, type Target } from './image-read';
 import type { Area, Town } from './tiles';
 
 /** Fit exposed stone into meadow, with worked pits close to a road or farm track. */
-export function rockSites(town: Town, meadow: Area[], cam: Camera, target: Target, ground: Ground, occ: Occupancy, vary: (x: number, y: number, salt: number) => number): void {
+export function rockSites(town: Town, meadow: Area[], cam: Camera, target: Target, ground: Ground, occ: Occupancy, vary: (x: number, y: number, salt: number) => number, pins?: readonly PlacedPin[]): void {
   if (!meadow.length) return;
   const index = new Index();
   meadow.forEach((a, i) => index.add(i, a.shape[0].pts));
   const [left, top, right, bottom] = cam.rect;
   const pits: [number, number][] = [];
+  const kept = pins?.filter(p => p.kind === 'meadow');
 
   // Test the centre and rim against the picture, then the whole outline against the land plan.
   function place(x: number, y: number, radius: number, mouth?: [number, number]): boolean {
@@ -37,7 +40,7 @@ export function rockSites(town: Town, meadow: Area[], cam: Camera, target: Targe
       hole.unshift(px, py);
     }
     const host = hosts.map(i => meadow[i]).find(a => containsSite(a.shape, pts));
-    if (!host || ground.crossesStream(pts) || !occ.allows(pts, 0)) return false;
+    if (!host || kept?.some(p => pointInRing(p.x, p.y, pts)) || ground.crossesStream(pts) || !occ.allows(pts, 0)) return false;
     host.shape.push({ pts: hole, seam: new Uint8Array(count) });
     const shape = [{ pts, seam: new Uint8Array(count) }];
     if (mouth) town.landuse.push({ cls: 'quarry', shape, quarryAccess: mouth });

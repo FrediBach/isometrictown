@@ -7,7 +7,7 @@ import { hash } from './rng';
 import { dome } from './roofs';
 import { LINEWORK, ROOFS, WATER } from './settings';
 import { bestRect, offsetRing, type Rect } from './shape';
-import type { Area, Town } from './tiles';
+import type { Area, Poi, Town } from './tiles';
 import { letter } from './lettering';
 import { walk } from './streets';
 import { LOD, shows, showsAt } from './lod';
@@ -118,7 +118,7 @@ const PITCH_DEPTH = 8;
 const PITCH_GAP = 8.2;
 
 /** A pitch: its centre, the way a van on it faces (towards its lane), and its place in the order they are taken in. */
-type Pitch = { x: number; y: number; ux: number; uy: number; pri: number; vans: boolean };
+type Pitch = { x: number; y: number; ux: number; uy: number; pri: number; vans: boolean; pinned?: boolean };
 
 /** Does segment a–b cross any edge of the polyline p? */
 function crosses(ax: number, ay: number, bx: number, by: number, p: number[], closed = false): boolean {
@@ -162,8 +162,10 @@ function boxNear(p: number[], x: number, y: number, d: number): boolean {
 }
 
 /** Candidate pitches for one campsite, and a test for whether a point is on its ground. */
-function campGround(B: Build, town: Town, c: { x: number; y: number; sub: string }, out: Pitch[]): void {
+function campGround(B: Build, town: Town, c: Poi, out: Pitch[]): void {
   const vans = c.sub === 'caravan_site';
+  // Keep the first pitch at the surveyed centre of a pinned campsite.
+  if (c.pinAxis) out.push({ x: c.x, y: c.y, ux: c.pinAxis[0], uy: c.pinAxis[1], pri: -1, vans: false, pinned: true });
   const R = vans ? 40 : 70;
   const ways = town.nearby.ways.filter((w) => boxNear(w.pts, c.x, c.y, R + 20));
   const barriers = ways.filter((w) => w.kind === 'rail' || (w.kind === 'road' && THROUGH.has(w.cls))).map((w) => w.pts);
@@ -398,6 +400,11 @@ export function campsites(B: Build, paper: Paper, town: Town, M: Masks): Extra {
     const roll = h(0);
     // Campers leave an abandoned town with their tents, motorhomes and cars; caravans are left to rot.
     const gone = set.abandon > 0 && left(B, 'leisure', p.x, p.y, 9838);
+    if (p.pinned) {
+      if (!gone && shows(cam, LOD.tent, 3.2) && claim([p.x, p.y, 1.9], place(p.x, p.y, p.ux, p.uy, rect(-1.6, 1.6, -1.2, 1.2))))
+        solids.push(ridgeTent(p.x, p.y, p.ux, p.uy, true));
+      continue;
+    }
     // Across the pitch, towards the door side of a van facing the lane.
     const sx = -p.uy * door;
     const sy = p.ux * door;
@@ -452,10 +459,11 @@ export function campsites(B: Build, paper: Paper, town: Town, M: Masks): Extra {
 
 /** A swing frame and a slide on each playground. */
 export function playgrounds(B: Build, paper: Paper, town: Town, M: Masks): Extra {
-  if (!shows(B.cam, LOD.playground)) return { solids: [], draw: () => {} };
+  const detailed = shows(B.cam, LOD.playground);
+  if (!detailed && !shows(B.cam, LOD.playground, 4.5)) return { solids: [], draw: () => {} };
   const lines: number[][] = [];
   for (const a of town.landuse) {
-    if (a.cls !== 'playground' || Math.abs(ringArea(a.shape[0].pts)) < 60) continue;
+    if (a.cls !== 'playground' || (!detailed && !a.recreationPin) || Math.abs(ringArea(a.shape[0].pts)) < 60) continue;
     const { rect: r } = bestRect(a.shape[0].pts);
     if (!r || r.w < 6) continue;
     const { ux, uy } = r;
@@ -464,6 +472,14 @@ export function playgrounds(B: Build, paper: Paper, town: Town, M: Masks): Extra
     const P = (u: number, v: number, z: number) => [r.cx + ux * u + vx * v, r.cy + uy * u + vy * v, z];
     const su = -r.L * 0.2;
     if (!free(paper, M, P(su, 0, 0)[0], P(su, 0, 0)[1])) continue;
+    if (!detailed) {
+      // A wider swing bay and the profile of the slide still read when seats and rungs close up.
+      for (const e of [-2.25, 2.25]) lines.push([...P(su + e, -1.3, 0), ...P(su + e, 0, 2.8), ...P(su + e, 1.3, 0)]);
+      lines.push([...P(su - 2.25, 0, 2.8), ...P(su + 2.25, 0, 2.8)]);
+      const u = r.L * 0.2;
+      lines.push([...P(u - 1.3, 0, 0), ...P(u, 0, 2.4), ...P(u + 0.7, 0, 2.4), ...P(u + 3.2, 0, 0.3)]);
+      continue;
+    }
     // Swings: an A-frame at each end of a bar, two seats hanging from it.
     for (const e of [-1.6, 1.6]) lines.push([...P(su + e, -1, 0), ...P(su + e, 0, 2.3), ...P(su + e, 1, 0)]);
     lines.push([...P(su - 1.6, 0, 2.3), ...P(su + 1.6, 0, 2.3)]);
@@ -924,7 +940,7 @@ export function busStops(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   for (const stop of town.pois) {
     if (stop.cls !== 'bus' || stop.sub !== 'bus_stop') continue;
     const [k0, k1] = B.key(stop.x, stop.y);
-    if (hash(k0, k1, B.set.seed, 770) > 0.75) continue;
+    if (!stop.shelter && hash(k0, k1, B.set.seed, 770) > 0.75) continue;
     const r = nearestRoad(town, stop.x, stop.y, 20);
     if (!r) continue;
     // Stand on the pavement on the stop's side of the road, facing the road.
@@ -967,34 +983,32 @@ export function busStops(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   return { solids, draw: () => {} };
 }
 
+/** Use the site the pin reserved, or find a clear forecourt beside the mapped road. */
+function forecourt(town: Town, paper: Paper, M: Masks, f: Poi) {
+  if (f.pinAxis) return { x: f.x, y: f.y, ux: f.pinAxis[0], uy: f.pinAxis[1] };
+  const r = nearestRoad(town, f.x, f.y, 40);
+  if (!r) return null;
+  const len = Math.hypot(f.x - r.px, f.y - r.py) || 1;
+  const nx = (f.x - r.px) / len, ny = (f.y - r.py) / len;
+  for (const back of [r.hw + 9, r.hw + 12, r.hw + 7]) {
+    const x = r.px + nx * back, y = r.py + ny * back;
+    const corners = place(x, y, r.ux, r.uy, rect(-7, 7, -4.5, 4.5));
+    let ok = true;
+    for (let q = 0; q < 4 && ok; q++) ok = free(paper, M, corners[q * 2], corners[q * 2 + 1]);
+    if (ok && free(paper, M, x, y)) return { x, y, ux: r.ux, uy: r.uy };
+  }
+  return null;
+}
+
 /** Petrol stations: a canopy on columns over two pump islands. */
 export function fuel(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const solids: Solid[] = [];
   if (!shows(B.cam, LOD.fuel)) return { solids, draw: () => {} };
   for (const f of town.pois) {
     if (f.cls !== 'fuel' || f.sub !== 'fuel') continue;
-    const r = nearestRoad(town, f.x, f.y, 40);
+    const r = forecourt(town, paper, M, f);
     if (!r) continue;
-    // Set back from the road, wherever the station's forecourt is clear.
-    let nx = f.x - r.px;
-    let ny = f.y - r.py;
-    const l = Math.hypot(nx, ny) || 1;
-    nx /= l;
-    ny /= l;
-    let spot: [number, number] | null = null;
-    for (const back of [r.hw + 9, r.hw + 12, r.hw + 7]) {
-      const x = r.px + nx * back;
-      const y = r.py + ny * back;
-      const corners = place(x, y, r.ux, r.uy, rect(-7, 7, -4.5, 4.5));
-      let ok = true;
-      for (let q = 0; q < 4 && ok; q++) ok = free(paper, M, corners[q * 2], corners[q * 2 + 1]);
-      if (ok && free(paper, M, x, y)) {
-        spot = [x, y];
-        break;
-      }
-    }
-    if (!spot) continue;
-    const [x, y] = spot;
+    const { x, y } = r;
     // Left to rot, the canopy comes down, and then its columns.
     const worn = B.set.abandon > 0 ? stepsGone(B, 'canopies', x, y, 2, 10044) : 0;
     const s = newSolid();

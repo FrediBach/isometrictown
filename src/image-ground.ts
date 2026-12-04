@@ -4,8 +4,10 @@
  * trees image mode plants itself (`Town.trees`), which the renderer draws like any other.
  */
 import { pointInRing, ringArea, toRing } from './geo';
+import type { Camera } from './camera';
 import type { Block } from './image-blocks';
-import type { Footprints, Ground } from './image-check';
+import { centre, inShape, type Footprints, type Ground } from './image-check';
+import type { PlacedPin } from './image-pins';
 import { LABELS, type Label } from './image-tone';
 import { maskOf, shapesOf, waterOf } from './image-water';
 import { chamferDistance, type Zones } from './image-zones';
@@ -14,15 +16,30 @@ import type { Area, Shape, Town, Way } from './tiles';
 
 /** A hash per decision at a map-fixed point. */
 type Vary = (x: number, y: number, salt: number) => number;
+type GroundPins = { cam: Pick<Camera, 'sx' | 'sy'>; pins?: readonly PlacedPin[] };
 
 /** The open land of a land plan, each kind from its zones' outline. */
 export type Land = { water: Shape[]; waterCls: string[]; plazas: Shape[]; parks: Shape[]; wood: Shape[]; fields: Shape[]; allotments: Shape[]; cover: Area[]; landuse: Area[] };
 
 /** Meadow changes to marsh at a water margin and to scrub at the edge of a wood. */
-function meadowCover(z: Zones): Area[] {
+function meadowCover(z: Zones, placement?: GroundPins): Area[] {
   const grass = maskOf(z, ['meadow']);
   if (!grass.includes(1)) return [];
   const cover: Area[] = [];
+  const pins = placement?.pins?.filter(p => p.kind === 'meadow') ?? [];
+  const centres = new Set<number>();
+  for (const p of pins) {
+    const i = Math.floor((p.x - z.x0) / z.cell), j = Math.floor((p.y - z.y0) / z.cell);
+    if (i >= 0 && i < z.W && j >= 0 && j < z.H) centres.add(z.sp[j * z.W + i]);
+  }
+  const held = (k: number) => {
+    // Keep the same firm core and centre superpixel as zoning. Shore and wood fringes can enter the soft edge.
+    if (centres.has(z.sp[k])) return true;
+    if (!pins.length || !placement) return false;
+    const x = z.x0 + (k % z.W + 0.5) * z.cell, y = z.y0 + (Math.floor(k / z.W) + 0.5) * z.cell;
+    const sx = placement.cam.sx(x, y), sy = placement.cam.sy(x, y, 0);
+    return pins.some(p => Math.hypot(sx - p.sx, sy - p.sy) <= p.sr - p.sf / 2);
+  };
   // The wetter ground takes precedence where a wood runs down to the shore.
   for (const [edge, cls, width] of [['water', 'wetland', 30], ['wood', 'scrub', 24]] as const) {
     const source = LABELS.indexOf(edge);
@@ -32,7 +49,7 @@ function meadowCover(z: Zones): Area[] {
     const fringe = new Uint8Array(grass.length);
     for (let i = 0; i < fringe.length; i++) {
       // Denser meadow gives the transition a wider strip, in metres at every scale.
-      if (grass[i] && distance[i] * z.cell <= width * (0.65 + 0.7 * z.level[i])) {
+      if (grass[i] && distance[i] * z.cell <= width * (0.65 + 0.7 * z.level[i]) && !(pins.length && held(i))) {
         fringe[i] = 1;
         grass[i] = 0;
       }
@@ -44,9 +61,9 @@ function meadowCover(z: Zones): Area[] {
 }
 
 /** Every kind of ground a land plan has, as the renderer takes it from the map. */
-export function landOf(z: Zones): Land {
+export function landOf(z: Zones, pins?: GroundPins): Land {
   const water = waterOf(z);
-  const cover = meadowCover(z);
+  const cover = meadowCover(z, pins);
   for (const shape of shapesOf(maskOf(z, ['sand']), z, 4)) cover.push({ shape, cls: 'beach' });
   // Land use under the buildings, so gardens, fences and works yards come with them.
   const landuse: Area[] = [
@@ -77,9 +94,33 @@ export const FIELDS: Patchwork = { strip: [70, 150], len: [120, 280], min: 2500,
 /** Allotment sites of a hectare or so, each its own way round, with footpaths between. */
 export const ALLOTMENTS: Patchwork = { strip: [60, 110], len: [70, 150], min: 1200, cls: 'allotments', rest: 'meadow', paths: 1, path: { cls: 'footway' } };
 
-export function patchwork(fields: Shape[], P: Patchwork, vary: Vary): { cover: Area[]; tracks: Way[] } {
+type CropPin = PlacedPin & { kind: 'orchard' | 'vineyard' };
+/** Small garden orchards and vineyards need enough ground for a few rows, m². */
+const SMALL_CROP = 120;
+
+/** Choose a whole parcel's crop by its place on the sheet. The pin's own parcel always counts. */
+function pinnedCrop(shape: Shape, pins: CropPin[], cam: GroundPins['cam'], vary: Vary): CropPin['kind'] | undefined {
+  // As in zoning, pin centres take precedence, and the last of two centres on a parcel wins.
+  for (let i = pins.length - 1; i >= 0; i--) if (inShape(shape, pins[i].x, pins[i].y)) return pins[i].kind;
+  const [x, y] = centre(shape[0].pts);
+  if (!inShape(shape, x, y)) return;
+  const sx = cam.sx(x, y), sy = cam.sy(x, y, 0);
+  for (let i = pins.length - 1; i >= 0; i--) {
+    const p = pins[i];
+    const inset = p.sr - Math.hypot(sx - p.sx, sy - p.sy);
+    if (inset >= p.sf / 2) return p.kind;
+    if (inset > -p.sf / 2) {
+      const t = 0.5 + inset / p.sf;
+      if (vary(x, y, 14775) < t * t * (3 - 2 * t)) return p.kind;
+    }
+  }
+}
+
+/** Cut fields and allotments into parcels, choosing crops and laying tracks along strip boundaries. */
+export function patchwork(fields: Shape[], P: Patchwork, vary: Vary, placement?: GroundPins): { cover: Area[]; tracks: Way[] } {
   const cover: Area[] = [];
   const tracks: Way[] = [];
+  const pins = P.cls === 'farmland' ? placement?.pins?.filter((p): p is CropPin => p.kind === 'orchard' || p.kind === 'vineyard') : undefined;
   for (const field of fields) {
     const { rect } = bestRect(field[0].pts);
     if (!rect) continue;
@@ -103,7 +144,8 @@ export function patchwork(fields: Shape[], P: Patchwork, vary: Vary): { cover: A
         const at = (s: number, t: number) => [cx + u[0] * s + v[0] * t, cy + u[1] * s + v[1] * t];
         const box = [...at(a, b), ...at(a1, b), ...at(a1, top), ...at(a, top)];
         const outer = clip(field[0].pts, box);
-        if (outer && ringArea(outer) >= P.min) {
+        const area = outer ? ringArea(outer) : 0;
+        if (outer && (area >= P.min || (pins?.length && area >= SMALL_CROP))) {
           const holes = field
             .slice(1)
             .map((h) => clip(h.pts, box))
@@ -111,9 +153,13 @@ export function patchwork(fields: Shape[], P: Patchwork, vary: Vary): { cover: A
           const shape: Shape = [outer, ...holes].map((pts) => ({ pts, seam: new Uint8Array(pts.length / 2) }));
           // Fruit trees and vines occupy whole parcels and follow the same farm tracks.
           const crop = P.cls === 'farmland' ? q(14708) : 1;
-          const cls = crop < 0.12 ? 'orchard' : crop < 0.23 ? 'vineyard' : P.cls;
-          cover.push({ shape, cls });
-        } else if (outer && ringArea(outer) > 1) cover.push({ shape: [{ pts: outer, seam: new Uint8Array(outer.length / 2) }], cls: P.rest });
+          const usual = area < P.min ? P.rest : crop < 0.12 ? 'orchard' : crop < 0.23 ? 'vineyard' : P.cls;
+          const planted = pins?.length && placement && area + holes.reduce((sum, h) => sum + ringArea(h), 0) >= SMALL_CROP
+            ? pinnedCrop(shape, pins, placement.cam, vary) : undefined;
+          const parcel: Area = { shape: planted || area >= P.min ? shape : [shape[0]], cls: planted ?? usual };
+          if (planted === 'orchard') parcel.pinnedOrchard = true;
+          cover.push(parcel);
+        } else if (outer && area > 1) cover.push({ shape: [{ pts: outer, seam: new Uint8Array(outer.length / 2) }], cls: P.rest });
         a = a1;
       }
       // A track along the boundary with the next strip, where it runs inside the field.

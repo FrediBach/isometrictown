@@ -14,7 +14,7 @@ import { TitleBlock } from './components/title-block';
 import { fitImage, type Placed } from './image-fit';
 import type { MaskEditing } from './components/mask-editor';
 import type { PinEditing } from './components/pin-layer';
-import { newPin, PINS_MAX, type PinKindId, type PinOutcomes } from './image-pins';
+import { newPin, PIN_KINDS, PINS_MAX, type PinKindId, type PinOutcomes } from './image-pins';
 import { recolor } from './plot';
 import { layout, panelCount, panelName, panelSvg } from './panels';
 import type { Settings } from './settings';
@@ -279,7 +279,8 @@ export function App() {
   }, [currentPicture, schedule, set.source]);
 
   const image = set.source === 'image';
-  const rect = new Camera(set).rect;
+  const cam = new Camera(set);
+  const rect = cam.rect;
   // One thing is edited over the preview at a time: a mask or a pin.
   const selectMask = (id: string | null) => {
     setMaskId(id);
@@ -291,10 +292,18 @@ export function App() {
   };
   const pinOutcomes = image ? result?.pins : undefined;
   const { imageOverlay, masking, pinning } = imageViews(set, picture, rect, overlay, { mask: maskId, onMask: selectMask, pin: pinId, onPin: selectPin, outcomes: pinOutcomes }, change);
-  /** Pins a catalogue entry's kind in the middle of the picture, to drag from there; missing where none can be pinned. */
-  const pinFromCatalogue = image && picture.picture && set.imagePins.length < PINS_MAX
+  const pic = picture.picture;
+  const addPin = image && pic && set.imagePins.length < PINS_MAX
     ? (kind: PinKindId) => {
-      const pin = newPin(kind, set.imagePins);
+      // Start at the selected park or meadow for a matching amenity. Otherwise use the middle
+      // of a visible sheet, even when Fill crops the picture or the wall has a central gap.
+      const host = set.imagePins.find(p => p.id === pinId && !p.off && p.kind === PIN_KINDS[kind].host);
+      const placed = fitImage(rect, pic.w, pic.h, set.imageFit, set.imageFocus);
+      const { rows, cols } = cam.layout;
+      const [left, top, right, bottom] = cam.panels[Math.floor((rows - 1) / 2) * cols + Math.floor((cols - 1) / 2)];
+      const x = host?.x ?? ((left + right) / 2 - placed.x) / placed.w;
+      const y = host?.y ?? ((top + bottom) / 2 - placed.y) / placed.h;
+      const pin = newPin(kind, set.imagePins, x, y);
       change('imagePins', [...set.imagePins, pin]);
       selectPin(pin.id);
       setCatalogueOpen(false);
@@ -307,7 +316,7 @@ export function App() {
       <aside hidden={full} className="relative overflow-y-auto border-r border-black/20 bg-background px-[18px] pt-[18px] pb-10 max-[900px]:overflow-visible max-[900px]:border-r-0 max-[900px]:border-b max-[900px]:p-4">
         <SettingsContext value={settings}>
           <TitleBlock onPalette={setPens} />
-          <SourceSection onGoTo={goTo} onMapMove={onMapMove} onMapReady={onMapReady} onSource={setSource} picture={picture} onFile={(f) => void chooseImage(f)} mask={maskId} onMask={selectMask} pin={pinId} onPin={selectPin} pinOutcomes={pinOutcomes} />
+          <SourceSection onGoTo={goTo} onMapMove={onMapMove} onMapReady={onMapReady} onSource={setSource} picture={picture} onFile={(f) => void chooseImage(f)} mask={maskId} onMask={selectMask} pin={pinId} onPin={selectPin} onAddPin={addPin} pinOutcomes={pinOutcomes} />
           <ViewSection />
           <TownSection region={result?.region} />
           <LightSection />
@@ -340,7 +349,7 @@ export function App() {
       <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
       {catalogueSeen && (
         <Suspense fallback={null}>
-          <CatalogueDialog open={catalogueOpen} onOpenChange={setCatalogueOpen} result={result} set={set} onStrokes={strokes} onPin={pinFromCatalogue} />
+          <CatalogueDialog open={catalogueOpen} onOpenChange={setCatalogueOpen} result={result} set={set} onStrokes={strokes} onPin={addPin} />
         </Suspense>
       )}
       {plotSeen && (

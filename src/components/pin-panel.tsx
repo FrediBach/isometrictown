@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils';
 import { useSettings } from '../app/settings-context';
-import { isGround, newPin, pinName, PIN_GROUPS, PIN_KINDS, PIN_FEATHER_MAX, PIN_RADIUS, PINS_MAX, type ImagePin, type PinKindId, type PinOutcomes } from '../image-pins';
+import { isGround, pinName, PIN_GROUPS, PIN_KINDS, PIN_FEATHER_MAX, PIN_RADIUS, type ImagePin, type PinKindId, type PinOutcomes } from '../image-pins';
 import { Hint } from './fields';
 import { PIN_ICONS } from './pin-icons';
 
@@ -20,8 +20,7 @@ function outcome(pin: ImagePin, outcomes: PinOutcomes | undefined): { text: stri
 }
 
 type Props = {
-  /** The picture, so pins can be placed on it; null while there is none. */
-  picture: { w: number; h: number } | null;
+  onAdd?: (kind: PinKindId) => void;
   /** The pin being edited, if any. */
   selected: string | null;
   onSelect: (id: string | null) => void;
@@ -34,18 +33,11 @@ type Props = {
  * pick, hide and remove them, a menu to add one of each kind, and the settings of the pin being
  * edited. Pins are dragged over the preview.
  */
-export function PinPanel({ picture, selected, onSelect, outcomes }: Props) {
+export function PinPanel({ selected, onSelect, onAdd, outcomes }: Props) {
   const { set, change } = useSettings();
   const pins = set.imagePins;
   const pin = pins.find((p) => p.id === selected);
   const update = (p: ImagePin, fromSlider = false) => change('imagePins', pins.map((o) => (o.id === p.id ? p : o)), fromSlider);
-
-  function add(kind: PinKindId): void {
-    if (!picture || pins.length >= PINS_MAX) return;
-    const p = newPin(kind, pins);
-    change('imagePins', [...pins, p]);
-    onSelect(p.id);
-  }
 
   function remove(id: string): void {
     change('imagePins', pins.filter((p) => p.id !== id));
@@ -84,7 +76,7 @@ export function PinPanel({ picture, selected, onSelect, outcomes }: Props) {
           })}
         </ul>
       )}
-      <Select value="" onValueChange={(v) => add(v as PinKindId)} disabled={!picture || pins.length >= PINS_MAX}>
+      <Select value="" onValueChange={(v) => onAdd?.(v as PinKindId)} disabled={!onAdd}>
         <SelectTrigger aria-label="Add a pin" className="h-8 w-full bg-card">
           <SelectValue placeholder="Add a pin…" />
         </SelectTrigger>
@@ -133,7 +125,7 @@ function PinSettings({ pin, name, made, update, onDone }: PinSettingsProps) {
       <Hint className="mt-0">{kind.note}</Hint>
       {made === false && (
         <Hint className="text-destructive" role="status">
-          {isGround(pin.kind) ? 'The ground under the pin couldn’t take it. Move the pin onto the drawing area.' : 'Nothing near the pin had room for it: no lot it fits on, and no free ground beside a street. Move it off water, parks and squares, nearer a street.'}
+          {kind.hint ?? (isGround(pin.kind) ? 'Try moving the circle onto clear ground in the drawing or adjusting its size.' : 'Move the pin near a street with a suitable building or a free plot.')}
         </Hint>
       )}
       {isGround(pin.kind) && (
@@ -142,7 +134,7 @@ function PinSettings({ pin, name, made, update, onDone }: PinSettingsProps) {
           <Dial label="Feather" value={pin.feather} min={0} max={PIN_FEATHER_MAX} display={`${Math.round((pin.feather / PIN_FEATHER_MAX) * 100)}%`} hint="A soft edge across the circle. Inside it the ground is held; across it the hold fades, and the picture shapes the edge." onChange={(feather) => update({ ...pin, feather }, true)} />
         </>
       )}
-      <Hint className="mt-0">Drag the symbol on the preview to move it, or use the arrow keys while it has focus. It hides again when you press Done.</Hint>
+      <Hint className="mt-0">Click the drawing or drag the symbol to move the pin. The arrow keys nudge it. Press Done to finish.</Hint>
     </div>
   );
 }

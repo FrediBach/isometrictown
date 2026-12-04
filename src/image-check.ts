@@ -187,8 +187,15 @@ export function containsSite(shape: Shape, site: number[]): boolean {
     !pointInRing(r.pts[0], r.pts[1], site) && !outlinesMeet(site, r.pts));
 }
 
+/** Whether any part of a site touches a filled area, taking its holes into account. */
+export function overlapsSite(shape: Shape, site: number[]): boolean {
+  return inShape(shape, site[0], site[1]) || pointInRing(shape[0].pts[0], shape[0].pts[1], site) ||
+    shape.some(r => outlinesMeet(site, r.pts));
+}
+
 /** The ground buildings may not stand on, and the streets and paths they front. */
 export class Ground {
+  private recreation?: Footprints;
   private segs: (Seg & { way: Way })[] = [];
   private roads = new Index();
   private fronts = new Index();
@@ -208,6 +215,7 @@ export class Ground {
   private gh = 0;
 
   constructor(t: Pick<Town, 'ways' | 'water' | 'streams' | 'green' | 'wood' | 'plazas' | 'landuse'>) {
+    for (const a of t.landuse) if (a.recreationPin) (this.recreation ??= new Footprints()).add(a.shape[0].pts);
     for (const w of t.ways.filter(w => w.kind !== 'rail' || w.streetTram))
       for (let k = 2; k < w.pts.length; k += 2) {
         const s = { way: w, ax: w.pts[k - 2], ay: w.pts[k - 1], bx: w.pts[k], by: w.pts[k + 1], r: w.kind === 'road' ? w.width / 2 : 0 };
@@ -301,6 +309,7 @@ export class Ground {
 
   /** What a point stands on that no building may. A tree also keeps its crown clear of stream banks. */
   under(x: number, y: number, crown = 0): string | null {
+    if (this.recreation?.covers(x, y)) return 'a recreation ground';
     if (this.streams.length) {
       const near = crown ? this.banks.around([x - crown, y - crown, x + crown, y + crown]) : this.banks.at(x, y);
       for (const k of near) if (toSeg(this.streams[k], x, y) < this.streams[k].r + crown) return 'a stream';
@@ -317,7 +326,12 @@ export class Ground {
 
   /** Whether a footprint keeps off everything it may not stand on. */
   clear(ring: number[]): boolean {
-    return !this.crossesStream(ring) && inside(ring).every(([x, y]) => !this.under(x, y));
+    return this.clearOfRecreation(ring) && !this.crossesStream(ring) && inside(ring).every(([x, y]) => !this.under(x, y));
+  }
+
+  /** Whether a new footprint leaves the whole of each requested recreation site free. */
+  clearOfRecreation(ring: number[]): boolean {
+    return !this.recreation?.touches(ring);
   }
 
   /** The street or path with the nearest verge within the given frontage distance, in metres. */

@@ -27,6 +27,8 @@ export type Info = {
   streetGap?: number;
   /** Shops on the ground floor, on the street side. */
   shop: boolean;
+  /** The street or corner frontage reserved by an image pin, as an outward unit normal. */
+  pinnedShop?: [number, number];
   /** Pen for window shutters, or -1 for none. */
   shutters: number;
   /** Landmarks the map names: battlements and turrets, a helipad on the roof, a flag. */
@@ -548,7 +550,8 @@ export function classify(town: Town, style: Style, set: Settings, key: Key, pitc
       street,
       toStreet,
       streetGap,
-      shop,
+      shop: shop || !!t?.shopSide,
+      pinnedShop: t?.shopSide,
       balconies: balconies(kind, H, style, r),
       shutters: SHUTTERS[style.id] && (kind === 'house' || kind === 'terrace' || (kind === 'apartment' && (style.id === 'mediterranean' || style.id === 'french'))) && r(15) < SHUTTERS[style.id]![0] ? SHUTTERS[style.id]![1] : -1,
       castle: !!(marks[i] & 1) && area > 150,
