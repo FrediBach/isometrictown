@@ -3,11 +3,12 @@
  * each picture the drawing is. `npm run likeness` drives it through `lab/likeness.mjs`.
  */
 import { imageFeatures } from './image-features';
-import { imageScene, plausibility, type Picture } from '../src/image';
+import { imageScene, plausibility, type Picture, type Scene } from '../src/image';
 import { TARGET_CELL } from '../src/image-read';
 import { blur, coverage, LABELS, likeness, oklab, toGamma, type Label, type Likeness } from '../src/image-tone';
 import { predict } from '../src/image-tune';
 import { labelAt, type Zones } from '../src/image-zones';
+import { RANKS, sitesOf } from '../src/image-siting';
 import { PAIRS } from '../src/image-adjacency-data';
 import { streetRules } from '../src/image-streets';
 import { PALETTES } from '../src/palettes';
@@ -20,7 +21,7 @@ import { measure, type SheetStats } from './metrics';
 export const PICTURES: Record<string, () => Picture> = { ...synthetic, astronaut: () => fixturePicture('astronaut'), logo: () => fixturePicture('logo') };
 export const SCALES = [1000, 2500, 5000, 8000];
 
-export type LikenessOptions = { tuned?: boolean; likeness?: number; relief?: number; buildingDensity?: number; density?: number; hatching?: number; contours?: number; floorplans?: number; townBias?: number; water?: number; districtSize?: number; streetSpacing?: number; neighbours?: number; roundabouts?: number; preserveSpace?: boolean; highlight?: number; pens?: string; sheet?: Settings['sheet']; detail?: number; penWidth?: number };
+export type LikenessOptions = { tuned?: boolean; likeness?: number; relief?: number; buildingDensity?: number; density?: number; hatching?: number; contours?: number; floorplans?: number; townBias?: number; water?: number; districtSize?: number; streetSpacing?: number; neighbours?: number; roundabouts?: number; amenities?: number; preserveSpace?: boolean; highlight?: number; pens?: string; sheet?: Settings['sheet']; detail?: number; penWidth?: number };
 /** An RGB image, 8 bits a channel, for writing out. */
 export type Rgb = { w: number; h: number; data: Uint8Array };
 export type LikenessResult = {
@@ -49,6 +50,12 @@ export type LikenessResult = {
   /** Streets in the network, and breaches of the street rules (§10.5). */
   streets: number;
   features: Record<string, number>;
+  /** What the town has of each kind a pin can place, counted where it shows on the sheet. */
+  sites: Record<string, number>;
+  /** Where each of those shows on the sheet, mm, for close-ups. */
+  sitesAt: { kind: string; sx: number; sy: number }[];
+  /** The settlements in the plan, largest first: rank, homes, and whether they run off the plan. */
+  settlements: string[];
   violations: string[];
   /** Blocks and lots laid out, and what makes the town implausible (§11.4). */
   blocks: number;
@@ -94,6 +101,7 @@ export function caseSettings(pic: Picture, scale: number, o: LikenessOptions = {
     imageStreetSpacing: o.streetSpacing ?? DEFAULT_SETTINGS.imageStreetSpacing,
     imageNeighbours: o.neighbours ?? DEFAULT_SETTINGS.imageNeighbours,
     imageRoundabouts: o.roundabouts ?? DEFAULT_SETTINGS.imageRoundabouts,
+    imageAmenities: o.amenities ?? DEFAULT_SETTINGS.imageAmenities,
     imageContours: o.contours ?? DEFAULT_SETTINGS.imageContours,
     imagePreserveSpace: o.preserveSpace ?? DEFAULT_SETTINGS.imagePreserveSpace,
     imageHighlight: o.highlight ?? DEFAULT_SETTINGS.imageHighlight,
@@ -167,6 +175,9 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
     shares,
     realism: realism(scene.zones),
     features: imageFeatures(name, scene, pic, scored.views),
+    sites: siteCounts(scene),
+    sitesAt: sitesOnSheet(scene),
+    settlements: (scene.homes?.settlements ?? []).filter((s) => s.homes >= 1).sort((a, b) => b.homes - a.homes).map((s) => `${RANKS[s.rank]} ${Math.round(s.homes)}${s.open ? ' open' : ''}`),
     streets: scene.streets.edges.length,
     violations: streetRules(scene.streets),
     blocks: scene.blocks.length,
@@ -238,3 +249,17 @@ function correlation(drawn: Float32Array[], look: Float32Array[], t: { W: number
   return ab / Math.sqrt(aa * bb || 1);
 }
 
+/** Where each thing a pin can place shows on the sheet, mm, leaving out what doesn't show. */
+function sitesOnSheet(scene: Scene): { kind: string; sx: number; sy: number }[] {
+  const { cam } = scene;
+  const [x0, y0, x1, y1] = cam.rect;
+  return Object.entries(sitesOf(scene.town)).flatMap(([kind, list]) => list.map(([x, y]) => ({ kind, sx: cam.sx(x, y), sy: cam.sy(x, y, 0) })))
+    .filter(({ sx, sy }) => sx >= x0 && sx < x1 && sy >= y0 && sy < y1);
+}
+
+/** How many of each kind a pin can place the town has, where it shows on the sheet. */
+function siteCounts(scene: Scene): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const { kind } of sitesOnSheet(scene)) out[kind] = (out[kind] ?? 0) + 1;
+  return out;
+}

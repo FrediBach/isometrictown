@@ -53,6 +53,8 @@ export type Settings = {
   imageRoadWinding: number;
   /** More roundabouts than real towns build, 0 to 2: 0 keeps the learnt rates, 1 makes their odds 100 times higher, 2 makes nearly every junction with room one. */
   imageRoundabouts: number;
+  /** How much the town provides of its own accord, 0 to 2: schools, churches, shops, pitches and the like. 0 leaves only what pins ask for, 1 is as real towns have them, 2 about eight times as many. */
+  imageAmenities: number;
   /** Keep transparent areas and any selected highlights free of scene ink. */
   imagePreserveSpace: boolean;
   /** Adjusted tone at which paper is reserved. One selects transparency alone. */
@@ -237,6 +239,7 @@ export const DEFAULT_SETTINGS: Settings = {
   imageStreetSpacing: 1,
   imageRoadWinding: 0.5,
   imageRoundabouts: 0,
+  imageAmenities: 1,
   imagePreserveSpace: false,
   imageHighlight: 1,
   likeness: 0.6,

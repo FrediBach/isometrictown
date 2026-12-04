@@ -12,8 +12,11 @@ import type { Camera } from './camera';
 import { toSheet, type Placed } from './image-fit';
 import type { Label } from './image-tone';
 
-/** The stage of laying out a pin steers, which decides what is redone when it moves. */
-export type PinStage = 'zone' | 'layout' | 'build';
+/**
+ * The stage of laying out a pin steers, which decides what is redone when it moves: the land plan
+ * (`zone`), the streets (`layout`), the sites chosen between them (`site`), or the buildings (`build`).
+ */
+export type PinStage = 'zone' | 'layout' | 'site' | 'build';
 
 /** What a kind of pin makes, the catalogue entry it stands for, and the stage that makes it. */
 export type PinKind = {
@@ -39,16 +42,16 @@ export type PinKindId = keyof typeof kinds;
 const CROP_HINT = 'Try a larger circle or a different field. When two crops claim the same parcel, the later pin chooses its crop.';
 
 const kinds = {
-  castle: { label: 'Castle keep', entry: 'castles', stage: 'layout', note: 'A freestanding keep with battlements on a dry plot.', hint: 'Try open ground beside a street, path or park.' },
-  fountain: { label: 'Fountain', entry: 'fountains', stage: 'layout', host: 'square', note: 'A fountain on a square. Select a square pin first to place it there, or choose a site for a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
-  statue: { label: 'Statue', entry: 'fountains', stage: 'layout', host: 'square', note: 'A statue on a plinth. It can stand on the selected square or on a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
-  parking: { label: 'Car park', entry: 'parking', stage: 'layout', note: 'An off-street car park with a marked row of bays and an access aisle.', hint: 'Try a street with enough dry ground alongside for the bays.' },
+  castle: { label: 'Castle keep', entry: 'castles', stage: 'site', note: 'A freestanding keep with battlements on a dry plot.', hint: 'Try open ground beside a street, path or park.' },
+  fountain: { label: 'Fountain', entry: 'fountains', stage: 'site', host: 'square', note: 'A fountain on a square. Select a square pin first to place it there, or choose a site for a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
+  statue: { label: 'Statue', entry: 'fountains', stage: 'site', host: 'square', note: 'A statue on a plinth. It can stand on the selected square or on a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
+  parking: { label: 'Car park', entry: 'parking', stage: 'site', note: 'An off-street car park with a marked row of bays and an access aisle.', hint: 'Try a street with enough dry ground alongside for the bays.' },
   cemetery: { label: 'Cemetery', entry: 'cemeteries', stage: 'build', note: 'A burial ground with rows of headstones on a clear plot.', hint: 'Try open ground between streets.' },
-  worship: { label: 'Place of worship', entry: 'kind-worship', stage: 'layout', note: 'A church, mosque or temple, as the style has it, on the lot nearest the pin, or on a site of its own beside the nearest street, with a churchyard where there is room.' },
-  townhall: { label: 'Town hall', entry: 'town-hall-flags', stage: 'layout', note: 'The town hall, flag and all, on a site of its own beside the street nearest the pin. It takes the place of the one the town would put on its largest square.' },
-  school: { label: 'School', entry: 'kind-civic', stage: 'layout', note: 'A school hall on the lot nearest the pin, or on a site of its own beside the nearest street, with a pitch in the park beside it if there is one.' },
-  hospital: { label: 'Hospital', entry: 'hospital-helipads', stage: 'layout', note: 'A broad, flat-roofed hospital block on the lot nearest the pin, or on a site of its own beside the nearest street, with a helipad on the roof and an ambulance outside.' },
-  fire: { label: 'Fire station', entry: 'emergency', stage: 'build', note: 'The nearest building of the right size becomes a fire station, with engines out in front.' },
+  worship: { label: 'Place of worship', entry: 'kind-worship', stage: 'site', note: 'A church, mosque or temple, as the style has it, on the lot nearest the pin, or on a site of its own beside the nearest street, with a churchyard where there is room.' },
+  townhall: { label: 'Town hall', entry: 'town-hall-flags', stage: 'site', note: 'The town hall, flag and all, on a site of its own beside the street nearest the pin. It takes the place of the one the town would put on its largest square.' },
+  school: { label: 'School', entry: 'kind-civic', stage: 'site', note: 'A school hall on the lot nearest the pin, or on a site of its own beside the nearest street, with a pitch in the park beside it if there is one.' },
+  hospital: { label: 'Hospital', entry: 'hospital-helipads', stage: 'site', note: 'A broad, flat-roofed hospital block on the lot nearest the pin, or on a site of its own beside the nearest street, with a helipad on the roof and an ambulance outside.' },
+  fire: { label: 'Fire station', entry: 'emergency', stage: 'site', note: 'A fire station with an apron for its engines, on a site of its own beside the nearest main street, or else in the nearest building of the right size.', hint: 'Try a street with room beside it for the station and its apron.' },
   roundabout: { label: 'Roundabout', entry: 'roundabouts', stage: 'layout', note: 'The junction nearest the pin becomes a roundabout, if it has the room.', hint: 'Try a junction with long, well-spaced approaches.' },
   signals: { label: 'Traffic lights', entry: 'street-markings', stage: 'layout', note: 'Traffic lights and stop lines on the approaches to a nearby junction.', hint: 'Move the pin towards a junction where three or more streets meet.' },
   crossing: { label: 'Pedestrian crossing', entry: 'street-markings', stage: 'layout', note: 'A marked crossing on a nearby street, clear of the junction itself.', hint: 'Try a street with room for a crossing beyond a junction or along a longer block.' },

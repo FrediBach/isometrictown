@@ -6,12 +6,13 @@
  * blocks don't reach (dead ends, the town's outer edge) get buildings set along them.
  */
 import { pointInRing, ringArea, toRing } from './geo';
-import { civicSites, parishChurch, siteGround, streetView } from './image-amenities';
+import { apart, civicSites, leftOut, parishChurch, siteGround, streetView } from './image-amenities';
 import { CORNER, frontage, lotDepth, lotRing, merge, Occupancy, onLot, pavementOf, ROWS, strip, type Block, type Lot, type Vary } from './image-blocks';
 import { centre, containsSite, Footprints, inShape, simpleFootprint, type Ground } from './image-check';
 import { footprintAtDensity, vacant, type PlotDensity } from './image-density';
 import { learntPlan, planFill, type FloorplanGuides } from './image-floorplans';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
+import { choose, Coverage, settlementNear, type Homes, type Settlement } from './image-siting';
 import { LABELS, type Label } from './image-tone';
 import { labelAt, type Zones } from './image-zones';
 import { hash } from './rng';
@@ -39,21 +40,48 @@ const ROW: Partial<Record<Label, { back: [number, number]; depth: [number, numbe
 export const ROW_LOT_MM = 1.4;
 /** How often a street side of each row zone repeats one learnt plan, as builders put up a terrace, rather than each house going its own way. */
 const UNIFORM: Partial<Record<Label, number>> = { rows: 0.8, blocks: 0.5, old: 0.3 };
-/** Churches stand at least this far apart, m, and one is sought in every cell this size of built town. */
+/** Churches stand at least this far apart, m. */
 const CHURCH_SPACING = 350;
-const PARISH = 500;
+/** How far a place of worship's congregation walks in older fabric and in suburbs, m, and how many homes one serves. Hand estimates (§3.4 of docs/plans/image-auto-placement.md). */
+const WORSHIP_REACH: [number, number] = [600, 1000];
+const WORSHIP_HOMES = 2000;
+/** How far children walk to a primary school, m, how many homes one serves, and the fewest homes a settlement has one for. */
+const SCHOOL_REACH = 700;
+const SCHOOL_HOMES = 1500;
+const SCHOOL_LEAST = 400;
+/** Homes per hospital, and the least distance between two, m. */
+const HOSPITAL_HOMES = 25000;
+const HOSPITAL_SPACING = 3000;
+/** How far a fire station's engines reach as the crow flies, m (about 2 km by road), how many homes one serves, the fewest a village has one for, and the least distance between two. */
+const FIRE_REACH = 1500;
+const FIRE_HOMES = 12000;
+const FIRE_LEAST = 150;
+const FIRE_SPACING = 1200;
+/** Streets a fire station can stand on, and the main ones among them. */
+const FIRE_STREETS = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'minor']);
+const MAIN = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
+/** The share of villages with a town hall of their own; small towns and up always have one. */
+const VILLAGE_HALL = 0.6;
+/** A town hall stands at most this far from its settlement's core, m. */
+const HALL_REACH = 400;
 /** What the frontage rows mark in the occupancy raster: they share walls only with each other. */
 const SHARED = 2;
 /** And what lots mark: they share their cut lines only with each other. */
 const LOT = 3;
-/** Schools stand at least this far apart, m. */
+/** Schools stand at least half this far apart, m. */
 const SCHOOL_SPACING = 700;
 
 /** What the buildings come to: footprints with their evidence, points of interest, and land use for schools and pitches. */
-export type Built = { buildings: Building[]; tagged: Tagged[]; pois: Poi[]; landuse: Area[]; pools: Shape[] };
+export type Built = { buildings: Building[]; tagged: Tagged[]; pois: Poi[]; landuse: Area[]; pools: Shape[]; /** Ids of pins put up while building. */ pinsMade?: string[] };
 export type BuildContext = { cam: Camera; target: Target; z: Zones; set: Settings; style: Style; box: number[]; vary: Vary; occ: Occupancy; ground: Ground; laid: Footprints; plazas: Shape[]; parks: Shape[]; paths: Way[]; ways: Way[]; cores: [number, number][]; mmPerMetre: number; density?: PlotDensity; guides?: FloorplanGuides;
   /** Things pinned by hand on the picture. */
-  pins?: PlacedPin[] };
+  pins?: PlacedPin[];
+  /** Who lives where, and the settlements they make (§3.2 of docs/plans/image-auto-placement.md). */
+  homes?: Homes;
+  /** How much the town provides of its own accord where a point stands: 1 as real towns, 0 none (`amenityFactor()`). */
+  amenity?: (x: number, y: number) => number;
+  /** Ids of the pins put up while laying out the town, before any building. */
+  placed?: ReadonlySet<string> };
 
 const rect = (F: [number, number], u: [number, number], v: [number, number], w: number, d: number): number[] => [
   F[0], F[1], F[0] + u[0] * w, F[1] + u[1] * w, F[0] + u[0] * w + v[0] * d, F[1] + u[1] * w + v[1] * d, F[0] + v[0] * d, F[1] + v[1] * d,
@@ -217,6 +245,7 @@ type DensityPlot = { empty: boolean; row: boolean; fits: (ring: number[]) => boo
 /** Lay out the buildings on the blocks' lots, then along the streets the blocks don't reach. */
 export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: FrontageOptions): Built {
   const { set, style, vary, occ, laid } = c;
+  const amount = c.amenity ?? (() => 1);
   const [bx0, by0, bx1, by1] = c.box;
   const inBox = (x: number, y: number, pad: number) => x >= bx0 - pad && x <= bx1 + pad && y >= by0 - pad && y <= by1 + pad;
   const out: Built = { buildings: [], tagged: [], pois: [], landuse: [], pools: [] };
@@ -454,7 +483,7 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
   for (const { court, label } of blocks) {
     if (!court || (label !== 'old' && label !== 'rows')) continue;
     const [x, y] = centre(court);
-    if (!inBox(x, y, 0) || (label === 'rows' && vary(x, y, 14740) >= 0.5) || labelAt(c.z, x, y) !== label) continue;
+    if (!inBox(x, y, 0) || (label === 'rows' && vary(x, y, 14740) >= 0.5) || labelAt(c.z, x, y) !== label || leftOut(vary(x, y, 14204), amount(x, y))) continue;
     if (!pointInRing(x, y, court) || c.ground.front(x, y) > 75) continue;
     const room = toRing(x, y, court) - 2;
     if (room < Math.hypot(8, 6)) continue;
@@ -573,17 +602,22 @@ function landmarkRing(l: Lot, use: 'church' | 'school' | 'hospital', r: (salt: n
   return h && within(h, ring) && Math.abs(ringArea(h)) >= 300 ? { ring: h } : null;
 }
 
-/** A pinned landmark's own site: its footprint, the ground cleared round it, the path to its street, and how far it stands from the pin. */
-type Site = { ring: number[]; clear: number[]; yard: number[]; path: number[] | null; d: number };
-/** Footprints a pinned landmark's own site tries, largest first: along the street and into the site, m. */
-const SITE_SIZES: Record<NonNullable<Lot['use']> | 'castle' | 'pocketSquare', [number, number][]> = {
+/** A landmark's own site: its footprint, the ground cleared round it, the path to its street or a fire station's apron, and how far it stands from where it was asked for. */
+type Site = { ring: number[]; clear: number[]; yard: number[]; path: number[] | null; apron?: number[]; d: number };
+/** What a site of its own can be put up as. */
+type SiteUse = NonNullable<Lot['use']> | 'fire';
+/** Footprints a landmark's own site tries, largest first: along the street and into the site, m. */
+const SITE_SIZES: Record<SiteUse | 'castle' | 'pocketSquare', [number, number][]> = {
   castle: [[24, 19], [20, 16], [16, 12]],
   pocketSquare: [[32, 28], [22, 20], [14, 14]],
   church: [[14, 30], [12, 24], [10, 18]],
   townhall: [[26, 18], [20, 15], [16, 12]],
   school: [[44, 14], [32, 12], [24, 11]],
   hospital: [[50, 24], [38, 20], [28, 18]],
+  fire: [[24, 16], [18, 14], [14, 12]],
 };
+/** Depth of a fire station's apron between the kerb and its doors, m, where its engines stand. */
+const APRON = 12;
 /** Ground kept clear round a site's footprint, m, and the yard a church or school would like round it. */
 const SITE_CLEAR = 2;
 const SITE_YARD = 8;
@@ -606,12 +640,13 @@ const ccw = (q: number[]) => {
 };
 
 /**
- * A site of its own for a pinned landmark, where the town has no lot for it: a footprint square
- * to one of the streets nearest the pin, set back from it on free ground, with a path to it where
- * it stands back, as near the pin as one fits within reach. Null where none fits.
+ * A site of its own for a landmark, where the town has no lot for it: a footprint square to one of
+ * the streets nearest the point asked for, set back from it on free ground, with a path to it where
+ * it stands back (or, for a fire station, an apron), as near the point as one fits within reach.
+ * Null where none fits. A pin asks within `pinReach()`; the town, having chosen its point, nearer.
  */
-function pinnedSite(p: PlacedPin, use: keyof typeof SITE_SIZES, c: BuildContext, site?: { streets: Way[]; suitable: (ring: number[]) => boolean }): Site | null {
-  const reach = pinReach(c.set.scale);
+function pinnedSite(p: { x: number; y: number }, use: keyof typeof SITE_SIZES, c: BuildContext, site?: { streets: Way[]; suitable: (ring: number[]) => boolean }, reach = pinReach(c.set.scale)): Site | null {
+  const fire = use === 'fire';
   const [bx0, by0, bx1, by1] = c.box;
   type Seg = { ax: number; ay: number; u: [number, number]; len: number; t: number; d: number; kerb: number };
   const segs: Seg[] = [];
@@ -624,6 +659,8 @@ function pinnedSite(p: PlacedPin, use: keyof typeof SITE_SIZES, c: BuildContext,
       const u: [number, number] = [dx / len, dy / len];
       const t = Math.max(0, Math.min(len, (p.x - ax) * u[0] + (p.y - ay) * u[1]));
       const d = Math.hypot(ax + u[0] * t - p.x, ay + u[1] * t - p.y);
+      // A fire station's engines need a street, not a lane.
+      if (fire && (w.kind !== 'road' || w.bridge || w.cls === 'service' || w.sub === 'pedestrian')) continue;
       if (d < reach + 40) segs.push({ ax, ay, u, len, t, d, kerb: w.width / 2 + (w.kind === 'road' ? pavementOf(w.cls) : 1) + 1 });
     }
   }
@@ -640,7 +677,7 @@ function pinnedSite(p: PlacedPin, use: keyof typeof SITE_SIZES, c: BuildContext,
       for (const side of [toward, -toward]) {
         const v: [number, number] = [n[0] * side, n[1] * side];
         // Set back from the kerb, or standing back where the pin is, with a path out to the street.
-        const backs = [g.kerb, g.kerb + 4, g.kerb + 10, Math.max(g.kerb, out - D / 2)];
+        const backs = fire ? [g.kerb + APRON] : [g.kerb, g.kerb + 4, g.kerb + 10, Math.max(g.kerb, out - D / 2)];
         for (const back of new Set(backs))
           for (let o = site ? -Math.floor(reach / SITE_STEP) * SITE_STEP : -reach; o <= reach; o += SITE_STEP) {
             if (site && (g.t + o < 0 || g.t + o > g.len)) continue;
@@ -660,6 +697,13 @@ function pinnedSite(p: PlacedPin, use: keyof typeof SITE_SIZES, c: BuildContext,
     const ring = ccw(rect(t.F, t.u, t.v, t.W, t.D));
     const clear = ccw(grown(t.F, t.u, t.v, t.W, t.D, SITE_CLEAR));
     if (!c.occ.free(clear) || !c.ground.clear(ring) || !simpleFootprint(ring) || (site && !site.suitable(ring))) continue;
+    // A fire station's engines stand on its apron, which must be free too.
+    if (fire) {
+      const apron = ccw(rect([t.front[0] - t.u[0] * t.W / 2 - t.v[0] * APRON, t.front[1] - t.u[1] * t.W / 2 - t.v[1] * APRON], t.u, t.v, t.W, APRON));
+      if (!c.occ.free(apron) || !c.ground.clear(apron)) continue;
+      const [rx, ry] = centre(ring);
+      return { ring, clear, yard: clear, path: null, apron, d: Math.hypot(rx - p.x, ry - p.y) };
+    }
     // Standing back from the street, it is reached by a path, which must be free too.
     let path: number[] | null = null;
     if (t.back - t.kerb > 2) {
@@ -684,8 +728,8 @@ function reserveSite(site: Site, clear: number[], c: BuildContext, town: Town): 
   }
 }
 
-/** Put up a pinned landmark on its own site, keeping the ground round it clear of lots and houses; where it stands. */
-function buildSite(site: Site, use: NonNullable<Lot['use']>, c: BuildContext, town: Town): [number, number] {
+/** Put up a landmark on its own site, keeping the ground round it clear of lots and houses; where it stands. */
+function buildSite(site: Site, use: SiteUse, c: BuildContext, town: Town): [number, number] {
   const { occ, style } = c;
   const [cx, cy] = centre(site.ring);
   const r = (salt: number) => c.vary(cx, cy, salt);
@@ -693,6 +737,7 @@ function buildSite(site: Site, use: NonNullable<Lot['use']>, c: BuildContext, to
   // A churchyard or school ground round it where there is room; else just the ground it needs.
   const yard = (use === 'church' || use === 'school') && occ.free(site.yard) && c.ground.clear(site.yard);
   reserveSite(site, yard ? site.yard : site.clear, c, town);
+  if (site.apron) c.occ.take(site.apron);
   if (yard) town.landuse.push({ shape: [{ pts: site.yard, seam: seam(site.yard) }], cls: use === 'church' ? 'cemetery' : 'school' });
   const worship = style.id === 'arid' ? 'mosque' : style.id === 'eastAsian' ? 'temple' : 'church';
   const plan = {
@@ -700,6 +745,7 @@ function buildSite(site: Site, use: NonNullable<Lot['use']>, c: BuildContext, to
     townhall: { h: (3 + Math.round(r(14095))) * style.floor, building: 'civic', roof: undefined, poi: 'town_hall' },
     school: { h: (2 + Math.round(r(14094))) * style.floor, building: 'school', roof: 'flat', poi: undefined },
     hospital: { h: (4 + Math.round(2 * r(14093))) * style.floor, building: 'hospital', roof: 'flat', poi: 'hospital' },
+    fire: { h: (1.6 + 0.6 * r(14210)) * style.floor, building: 'civic', roof: 'flat', poi: 'fire_station' },
   }[use];
   town.buildings.push({ shape: [{ pts: site.ring, seam: seam(site.ring) }], h: plan.h, min: 0 });
   town.tagged.push({ x: cx, y: cy, building: plan.building, roof: plan.roof, from: 'image' });
@@ -813,6 +859,8 @@ const PINNED_FRONT: Record<NonNullable<Lot['use']>, [number, number]> = { church
  */
 export function landmarks(blocks: Block[], c: BuildContext, town?: Town): string[] {
   const made: string[] = [];
+  const { vary } = c;
+  const amount = c.amenity ?? (() => 1);
   let openGround: ((ring: number[]) => boolean) | undefined;
   const pinnedLots = new Footprints();
   // Every lot once, with where it is, filed by 50 m cell; `live` holds those not yet merged away.
@@ -885,8 +933,21 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): string
   };
   const churches: [number, number][] = [];
   const schools: [number, number][] = [];
-  let halled = false;
+  const hospitals: [number, number][] = [];
+  const fires: [number, number][] = [];
   const near = (list: [number, number][], x: number, y: number, d: number) => list.some(([px, py]) => Math.hypot(px - x, py - y) < d);
+  const h = c.homes;
+  /** The settlement a site serves: the one it stands in, or the nearest across a street. */
+  const home = (x: number, y: number) => (h ? settlementNear(h, x, y, 60) : undefined);
+  /** Settlements with a town hall; −1 stands for the whole town where there is no plan of homes. */
+  const halls = new Set<number>();
+  /** The settlement a town hall at a point would serve, or null where it has one or wants none: one per village and up. */
+  const hallFor = (x: number, y: number): number | null => {
+    if (!h) return halls.has(-1) ? null : -1;
+    const s = home(x, y);
+    if (!s || halls.has(s.id) || s.rank < 1) return null;
+    return s.rank === 1 && vary(s.core[0], s.core[1], 14206) >= VILLAGE_HALL ? null : s.id;
+  };
 
   // Pinned landmarks first; the town's own then keep clear of them. Each takes the open lot
   // nearest its pin on which its building fits, or, where no lot will do or a site of its own
@@ -899,11 +960,21 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): string
     const q = landmarkRing(m, use, (salt) => c.vary(mx, my, salt));
     return !!q && simpleFootprint(q.ring) && c.ground.clear(q.ring);
   };
-  for (const p of pinsAt(c.pins, 'layout')) {
+  for (const p of pinsAt(c.pins, 'site')) {
     if (town && (p.kind === 'castle' || p.kind === 'fountain' || p.kind === 'statue')) {
       const clear = openGround ??= siteGround(town, c);
       const suitable = (ring: number[]) => !pinnedLots.touches(ring) && clear(ring);
       if (placeCatalogueLandmark(p, p.kind, c, town, suitable)) made.push(p.id);
+      continue;
+    }
+    if (p.kind === 'fire') {
+      // The town's own keep clear of a pinned station, wherever it ends up: on a site of its own here, or in a building later.
+      fires.push([p.x, p.y]);
+      const site = town ? pinnedSite(p, 'fire', c) : null;
+      if (site && town) {
+        buildSite(site, 'fire', c, town);
+        made.push(p.id);
+      }
       continue;
     }
     const use = PINNED_USE[p.kind];
@@ -924,12 +995,14 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): string
     }
     if (!at && site && town) at = buildSite(site, use, c, town);
     if (!at) continue;
+    made.push(p.id);
     if (use === 'church') churches.push(at);
-    else if (use === 'townhall') halled = true;
+    else if (use === 'townhall') halls.add(home(...at)?.id ?? -1);
     else if (use === 'school') schools.push(at);
+    else hospitals.push(at);
   }
 
-  // Squares, the largest first: a church beside each in town, the town hall beside the largest.
+  // Squares, the largest first: a church beside each in town, and its settlement's town hall beside the largest.
   const squares = c.plazas.map((s) => ({ s, area: ringArea(s[0].pts) })).filter((q) => q.area >= 600);
   squares.sort((a, b) => b.area - a.area);
   for (const { s } of squares) {
@@ -937,65 +1010,192 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): string
     const by = beside(ring, 40, homely);
     if (!by.length) continue;
     const [sx, sy] = centre(ring);
+    const f = amount(sx, sy);
     let church: Lot | null = null;
-    if (by[0].l.label !== 'suburb' && !near(churches, sx, sy, CHURCH_SPACING)) {
+    if (by[0].l.label !== 'suburb' && !leftOut(vary(sx, sy, 14201), f) && !near(churches, sx, sy, apart(CHURCH_SPACING, f))) {
       church = run(by[0].b, by[0].l, 22, 'church');
       if (church) churches.push(centre(lotRing(church)));
     }
-    if (!halled) {
+    const hall = hallFor(sx, sy);
+    if (hall !== null && !leftOut(vary(sx, sy, 14202), f)) {
       const at = church ? centre(lotRing(church)) : null;
-      const hall = by.find((x) => open(x) && (!at || Math.hypot(x.at[0] - at[0], x.at[1] - at[1]) > 30));
-      if (hall) halled = !!run(hall.b, hall.l, 18, 'townhall');
+      const lot = by.find((x) => open(x) && (!at || Math.hypot(x.at[0] - at[0], x.at[1] - at[1]) > 30));
+      if (lot && run(lot.b, lot.l, 18, 'townhall')) halls.add(hall);
     }
   }
-  // With no square to stand on, the town hall stands nearest the middle of the main core.
-  if (!halled && c.cores.length) {
-    const [mx, my] = c.cores[0];
-    const by = entries.filter((x) => open(x) && homely(x)).sort((a, b) => Math.hypot(a.at[0] - mx, a.at[1] - my) - Math.hypot(b.at[0] - mx, b.at[1] - my));
-    for (const x of by.slice(0, 8)) if (run(x.b, x.l, 18, 'townhall')) break;
+  // With no square to stand on, a town hall stands nearest the middle of its settlement's core.
+  const centres: [number, number][] = h
+    ? h.settlements.filter((s) => s.rank >= 1).sort((a, b) => b.homes - a.homes || a.id - b.id).map((s) => s.core)
+    : c.cores.slice(0, 1);
+  for (const [mx, my] of centres) {
+    const hall = hallFor(mx, my);
+    if (hall === null || leftOut(vary(mx, my, 14202), amount(mx, my))) continue;
+    const d = (x: Entry) => Math.hypot(x.at[0] - mx, x.at[1] - my);
+    const by = entries.filter((x) => open(x) && homely(x) && d(x) < HALL_REACH).sort((a, b) => d(a) - d(b));
+    for (const x of by.slice(0, 8)) if (run(x.b, x.l, 18, 'townhall')) {
+      halls.add(hall);
+      break;
+    }
+  }
+  if (!h) return made;
+
+  // The town's own churches, schools, hospitals and fire stations, each chosen to serve the homes
+  // that show, as real towns are served (docs/plans/image-auto-placement.md §5).
+  const showsAt = (x: number, y: number) => c.cam.panelAtGround(x, y) >= 0;
+  const lots = entries.filter(homely);
+  /**
+   * A site's value: the share of a whole site's homes it would serve beyond those served already,
+   * or −1 where it may not be one. Where the town provides more, each site serves fewer homes.
+   */
+  const serving = (cover: Coverage, x: number, y: number, reach: number, homes: number, s: Settlement) => {
+    const f = amount(x, y);
+    if (f <= 0) return -1;
+    const gain = cover.gain(x, y, apart(reach, f), homes / f);
+    // A settlement too small to fill a whole site still gets one when it is big enough at all.
+    return gain > 0 && gain >= Math.min(homes / 4 / f, s.seen / 2) ? (gain * f) / homes : -1;
+  };
+  /** Count the homes a new site serves as served. */
+  const serve = (cover: Coverage, [x, y]: [number, number], reach: number, homes: number) => {
+    const f = amount(x, y);
+    cover.serve(x, y, apart(reach, f), homes / Math.max(f, 1e-9));
+  };
+  /** Sites of their own where no lot will do: at the homes cells that most want one, as near them as a site fits. */
+  const ownSites = (use: 'church' | 'school' | 'hospital' | 'fire', cover: Coverage, reach: number, homes: number, least: number, apartBy: number, list: [number, number][], tries = 12) => {
+    if (!town) return;
+    const cells: [number, number, Settlement][] = [];
+    for (let k = 0; k < h.homes.length; k++) {
+      const sid = h.settlement[k];
+      if (!h.view[k] || sid < 0 || h.settlements[sid].homes < least) continue;
+      const i = k % h.W, j = (k - i) / h.W;
+      cells.push([h.x0 + (i + 0.5) * h.cell, h.y0 + (j + 0.5) * h.cell, h.settlements[sid]]);
+    }
+    choose(cells, ([x, y, s]) => (near(list, x, y, apart(apartBy, amount(x, y))) ? -1 : serving(cover, x, y, reach, homes, s)), ([x, y]) => {
+      if (tries-- <= 0) return false;
+      const site = pinnedSite({ x, y }, use, c, undefined, 60);
+      if (!site) return false;
+      const at = buildSite(site, use, c, town);
+      list.push(at);
+      serve(cover, at, reach, homes);
+      return true;
+    }, 0);
+  };
+
+  // Places of worship: wherever homes are, more often in the old fabric and beside squares.
+  const worshipCover = new Coverage(h, true);
+  const worshipReach = (label: Label | null) => (label === 'suburb' ? WORSHIP_REACH[1] : WORSHIP_REACH[0]);
+  for (const at of churches) serve(worshipCover, at, worshipReach(labelAt(c.z, ...at)), WORSHIP_HOMES);
+  const bySquare = new Set(squares.flatMap(({ s }) => beside(s[0].pts, 60, homely).map((x) => x.l)));
+  const worshipPrefer: Partial<Record<Label, number>> = { old: 0.6, rows: 0.3, blocks: 0.1, suburb: -0.2 };
+  choose(lots, (x) => {
+    const [px, py] = x.at;
+    const s = home(px, py);
+    if (!open(x) || !s || s.homes < 40 || near(churches, px, py, apart(CHURCH_SPACING, amount(px, py)))) return -1;
+    const gain = serving(worshipCover, px, py, worshipReach(x.l.label), WORSHIP_HOMES, s);
+    if (gain < 0) return -1;
+    const core = Math.hypot(px - s.core[0], py - s.core[1]);
+    return gain + (worshipPrefer[x.l.label] ?? 0) + (straight(x) ? 0.3 : 0) + (bySquare.has(x.l) ? 0.5 : 0) + 0.3 * Math.max(0, 1 - core / 600) + (showsAt(px, py) ? 0.5 : 0);
+  }, (x) => {
+    const ch = run(x.b, x.l, 22, 'church');
+    if (!ch) return false;
+    const at = centre(lotRing(ch));
+    churches.push(at);
+    serve(worshipCover, at, worshipReach(x.l.label), WORSHIP_HOMES);
+    return true;
+  }, 0);
+  ownSites('church', worshipCover, WORSHIP_REACH[0], WORSHIP_HOMES, 40, CHURCH_SPACING, churches);
+
+  // Schools: a walk from home, beside a park for their pitch where one is near.
+  const schoolCover = new Coverage(h, true);
+  for (const at of schools) serve(schoolCover, at, SCHOOL_REACH, SCHOOL_HOMES);
+  const byPark = new Set(c.parks.filter((p) => ringArea(p[0].pts) >= 10000).flatMap((p) => beside(p[0].pts, 50, () => true).map((x) => x.l)));
+  const schoolPrefer: Partial<Record<Label, number>> = { suburb: 0.2, rows: 0.2, blocks: 0.1, old: -0.3 };
+  choose(lots.filter((x) => x.l.label in schoolPrefer), (x) => {
+    const [px, py] = x.at;
+    const s = home(px, py);
+    if (!open(x) || !s || s.homes < SCHOOL_LEAST || near(schools, px, py, apart(SCHOOL_SPACING / 2, amount(px, py)))) return -1;
+    const gain = serving(schoolCover, px, py, SCHOOL_REACH, SCHOOL_HOMES, s);
+    return gain < 0 ? -1 : gain + schoolPrefer[x.l.label]! + (byPark.has(x.l) ? 0.6 : 0) + (straight(x) ? 0.2 : 0) + (showsAt(px, py) ? 0.5 : 0);
+  }, (x) => {
+    const m = run(x.b, x.l, ROWS.has(x.l.label) ? 28 : 40, 'school', landmarkFits('school'));
+    if (!m) return false;
+    const at = centre(lotRing(m));
+    schools.push(at);
+    serve(schoolCover, at, SCHOOL_REACH, SCHOOL_HOMES);
+    return true;
+  }, 0);
+  ownSites('school', schoolCover, SCHOOL_REACH, SCHOOL_HOMES, SCHOOL_LEAST, SCHOOL_SPACING / 2, schools);
+
+  // Hospitals: rare, as real towns have them, on a main street between the core and the edge.
+  let expected = 0;
+  for (let k = 0; k < h.homes.length; k++) if (h.view[k] && h.homes[k]) {
+    const i = k % h.W, j = (k - i) / h.W;
+    expected += (h.homes[k] * amount(h.x0 + (i + 0.5) * h.cell, h.y0 + (j + 0.5) * h.cell)) / HOSPITAL_HOMES;
+  }
+  let wanted = Math.floor(expected) + (hash(0, 0, c.set.seed, 14207) < expected % 1 ? 1 : 0) - hospitals.length;
+  const main = (x: number, y: number) => MAIN.has(c.ground.frontage(x, y, 40)?.cls ?? '');
+  const hospitalPrefer: Partial<Record<Label, number>> = { blocks: 0.3, towers: 0.3, suburb: 0.1, rows: 0 };
+  if (wanted > 0) {
+    choose(lots.filter((x) => x.l.label in hospitalPrefer), (x) => {
+      const [px, py] = x.at;
+      const s = home(px, py);
+      if (!open(x) || !s || near(hospitals, px, py, apart(HOSPITAL_SPACING, amount(px, py)))) return -1;
+      const core = Math.hypot(px - s.core[0], py - s.core[1]);
+      return 1 + hospitalPrefer[x.l.label]! + (main(px, py) ? 0.6 : 0) + (core > 300 && core < 1500 ? 0.4 : 0) + (showsAt(px, py) ? 0.8 : 0);
+    }, (x) => {
+      const m = run(x.b, x.l, PINNED_FRONT.hospital[ROWS.has(x.l.label) ? 1 : 0], 'hospital', landmarkFits('hospital'));
+      if (m) {
+        hospitals.push(centre(lotRing(m)));
+        wanted--;
+      }
+      return !!m;
+    }, 0, wanted);
+  }
+  // Where no lot will do, a site of its own beside a main street that shows.
+  if (wanted > 0 && town) {
+    const spots: [number, number, number][] = [];
+    for (const w of c.ways) {
+      if (w.kind !== 'road' || w.bridge || !MAIN.has(w.cls)) continue;
+      walk(w.pts, 30, 60, 0, (x, y) => {
+        const s = home(x, y);
+        if (!s || !showsAt(x, y) || labelAt(c.z, x, y) === 'old') return;
+        const core = Math.hypot(x - s.core[0], y - s.core[1]);
+        spots.push([x, y, core > 300 && core < 1500 ? 1 : 0]);
+      });
+    }
+    let tries = 8;
+    choose(spots, ([x, y, v]) => (near(hospitals, x, y, apart(HOSPITAL_SPACING, amount(x, y))) ? -1 : 1 + v), ([x, y]) => {
+      if (tries-- <= 0) return false;
+      const site = pinnedSite({ x, y }, 'hospital', c, undefined, 60);
+      if (site) hospitals.push(buildSite(site, 'hospital', c, town));
+      return !!site;
+    }, 0, wanted);
   }
 
-  // A church in every parish of built town with none near, at the lot nearest a point the seed picks.
-  const parishes = new Map<number, Entry[]>();
-  for (const x of entries) {
-    if (!open(x) || !homely(x)) continue;
-    const k = id(Math.floor(x.at[0] / PARISH), Math.floor(x.at[1] / PARISH));
-    (parishes.get(k) ?? parishes.set(k, []).get(k)!).push(x);
+  // Fire stations: within a short drive of every home, beside a street their engines can use.
+  const fireCover = new Coverage(h, true);
+  for (const at of fires) serve(fireCover, at, FIRE_REACH, FIRE_HOMES);
+  const verges: [number, number, boolean][] = [];
+  for (const w of c.ways) {
+    if (w.kind !== 'road' || w.bridge || !FIRE_STREETS.has(w.cls)) continue;
+    walk(w.pts, 20, 40, 0, (x, y) => {
+      if (showsAt(x, y)) verges.push([x, y, MAIN.has(w.cls)]);
+    });
   }
-  for (const [k, list] of [...parishes].sort(([a], [b]) => a - b)) {
-    if (list.length < 30) continue;
-    const i = Math.floor(k / 65536) - 32768;
-    const j = (k % 65536) - 32768;
-    const tx = (i + 0.25 + 0.5 * hash(i, j, c.set.seed, 14066)) * PARISH;
-    const ty = (j + 0.25 + 0.5 * hash(i, j, c.set.seed, 14067)) * PARISH;
-    if (near(churches, tx, ty, CHURCH_SPACING)) continue;
-    const dist = (x: Entry) => Math.hypot(x.at[0] - tx, x.at[1] - ty) + (straight(x) ? 0 : 150);
-    const best = list.filter(open).sort((a, b) => dist(a) - dist(b));
-    for (const x of best.slice(0, 8)) {
-      if (near(churches, x.at[0], x.at[1], CHURCH_SPACING)) break;
-      const ch = run(x.b, x.l, 22, 'church');
-      if (ch) {
-        churches.push(centre(lotRing(ch)));
-        break;
-      }
-    }
-  }
-
-  // A school beside each park of a hectare or more in suburbs and rows.
-  for (const park of c.parks) {
-    const ring = park[0].pts;
-    if (ringArea(ring) < 10000) continue;
-    const [px, py] = centre(ring);
-    if (near(schools, px, py, SCHOOL_SPACING)) continue;
-    for (const x of beside(ring, 50, (x) => x.l.label === 'suburb' || x.l.label === 'rows').slice(0, 6)) {
-      if (!open(x)) continue;
-      const s = run(x.b, x.l, ROWS.has(x.l.label) ? 28 : 40, 'school');
-      if (s) {
-        schools.push(centre(lotRing(s)));
-        break;
-      }
-    }
-  }
+  let fireTries = 24;
+  choose(verges, ([x, y, busy]) => {
+    const s = home(x, y);
+    if (!s || s.homes < FIRE_LEAST || near(fires, x, y, apart(FIRE_SPACING, amount(x, y)))) return -1;
+    const gain = serving(fireCover, x, y, FIRE_REACH, FIRE_HOMES, s);
+    return gain < 0 ? -1 : gain + (busy ? 0.2 : 0) + (labelAt(c.z, x, y) === 'old' ? -0.5 : 0);
+  }, ([x, y]) => {
+    if (!town || fireTries-- <= 0) return false;
+    const site = pinnedSite({ x, y }, 'fire', c, undefined, 40);
+    if (!site) return false;
+    const at = buildSite(site, 'fire', c, town);
+    fires.push(at);
+    serve(fireCover, at, FIRE_REACH, FIRE_HOMES);
+    return true;
+  }, 0);
   return made;
 }
 

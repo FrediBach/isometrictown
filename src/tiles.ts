@@ -53,6 +53,8 @@ export type Area = {
   pinnedOrchard?: boolean;
   /** The image pin that reserved this site before the neighbouring buildings went up. */
   sitePin?: string;
+  /** A site image mode set aside of its own accord before the neighbouring buildings went up. */
+  reserved?: boolean;
   /** Road or track serving an image-mode quarry, in local metres. */
   quarryAccess?: [number, number];
 };

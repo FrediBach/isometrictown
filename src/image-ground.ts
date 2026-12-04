@@ -265,13 +265,15 @@ const YARD_SPACING = 14;
  */
 export function treesOf(blocks: Block[], yards: Area[], laid: Footprints, ground: Ground, vary: Vary): Town['trees'] {
   const trees: Town['trees'] = [];
-  const clear = (x: number, y: number, r: number) => {
-    if (laid.covers(x, y) || ground.under(x, y, r)) return false;
-    for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) if (laid.covers(x + dx, y + dy) || ground.under(x + dx, y + dy)) return false;
+  /** Whether a crown is clear; a yard's own trees may stand on the ground set aside for it. */
+  const clear = (x: number, y: number, r: number, yard = false) => {
+    const free = (u: string | null) => !u || (yard && u === 'a reserved site');
+    if (laid.covers(x, y) || !free(ground.under(x, y, r))) return false;
+    for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) if (laid.covers(x + dx, y + dy) || !free(ground.under(x + dx, y + dy))) return false;
     return true;
   };
-  /** Trees over a ring on a jittered grid, kept `edge` m in from its outline. */
-  const scatter = (ring: number[], spacing: number, edge: number, plant: (x: number, y: number, r: (salt: number) => number) => { r: number; h: number; conifer: boolean } | null) => {
+  /** Trees over a ring on a jittered grid, kept `edge` m in from its outline and at most `band` m. */
+  const scatter = (ring: number[], spacing: number, edge: number, plant: (x: number, y: number, r: (salt: number) => number) => { r: number; h: number; conifer: boolean } | null, band = Infinity, yard = false) => {
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let k = 0; k < ring.length; k += 2) [x0, y0, x1, y1] = [Math.min(x0, ring[k]), Math.min(y0, ring[k + 1]), Math.max(x1, ring[k]), Math.max(y1, ring[k + 1])];
     // The grid is map-fixed, so a courtyard's trees don't shift with its outline.
@@ -280,9 +282,11 @@ export function treesOf(blocks: Block[], yards: Area[], laid: Footprints, ground
         const r = (salt: number) => vary(gx, gy, salt);
         const x = gx + spacing * (0.2 + 0.6 * r(14074));
         const y = gy + spacing * (0.2 + 0.6 * r(14075));
-        if (!pointInRing(x, y, ring) || toRing(x, y, ring) < edge) continue;
+        if (!pointInRing(x, y, ring)) continue;
+        const inside = toRing(x, y, ring);
+        if (inside < edge || inside > band) continue;
         const t = plant(x, y, r);
-        if (t && clear(x, y, t.r)) trees.push({ x, y, ...t });
+        if (t && clear(x, y, t.r, yard)) trees.push({ x, y, ...t });
       }
   };
   for (const b of blocks) {
@@ -292,7 +296,8 @@ export function treesOf(blocks: Block[], yards: Area[], laid: Footprints, ground
   }
   for (const y of yards) {
     const ring = y.shape[0].pts;
-    scatter(ring, YARD_SPACING, 2.5, (_, __, r) => (r(14079) < 0.6 ? { r: 2.2 + r(14080), h: 8 + 4 * r(14081), conifer: r(14082) < 0.5 } : null));
+    // A town cemetery keeps its trees along its walls, so the rows of headstones show.
+    scatter(ring, YARD_SPACING, 2.5, (_, __, r) => (r(14079) < 0.6 ? { r: 2.2 + r(14080), h: 8 + 4 * r(14081), conifer: r(14082) < 0.5 } : null), y.reserved ? 9 : Infinity, true);
   }
   return trees;
 }

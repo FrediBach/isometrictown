@@ -17,7 +17,7 @@ import { IMAGE_STYLE } from './styles';
 export const MASK_KEYS = [
   'imageLight', 'imageContrast', 'likeness', 'imageNeighbours', 'imageTownBias', 'imageDistrictSize', 'imageWater',
   'imageRelief', 'buildingDensity', 'imageDensity', 'imageHatching', 'imageFloorplans', 'imageHighlight',
-  'fabric', 'imageStreetSpacing', 'imageContours', 'imageRoundabouts',
+  'fabric', 'imageStreetSpacing', 'imageContours', 'imageRoundabouts', 'imageAmenities',
   'heightScale', 'windows', 'roofHatch', 'rooftops', 'details', 'shadeWalls',
   'pitched', 'trees', 'cars', 'abandon', 'humanize',
 ] as const;
@@ -76,6 +76,8 @@ export const READ_KEYS: readonly MaskKey[] = ['imageLight', 'imageContrast'];
 export const ZONE_KEYS = ['likeness', 'imageNeighbours', 'imageTownBias', 'imageDistrictSize', 'imageWater'] as const satisfies readonly MaskKey[];
 /** Laid out again only for these. */
 export const LAYOUT_KEYS: readonly MaskKey[] = [...ZONE_KEYS, 'fabric', 'imageStreetSpacing', 'imageContours', 'imageRoundabouts'];
+/** Sites between the streets are chosen again only for these. */
+export const SITE_KEYS: readonly MaskKey[] = ['imageAmenities'];
 /** Built again only for these; the rest only change how the town is drawn. */
 export const BUILD_KEYS: readonly MaskKey[] = ['buildingDensity', 'imageDensity', 'imageFloorplans'];
 
@@ -98,6 +100,7 @@ export const MASK_RANGE: Record<MaskKey, [number, number]> = {
   fabric: [0, 1],
   imageContours: [0, 1],
   imageRoundabouts: [0, 2],
+  imageAmenities: [0, 2],
   heightScale: [0.5, 3],
   windows: [0, 1],
   roofHatch: [0, 1],

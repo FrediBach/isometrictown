@@ -133,6 +133,7 @@ function validateImage(s: Settings): void {
     s[key] = within(s[key], 0, 1, d[key]);
   }
   s.imageRoundabouts = within(s.imageRoundabouts, 0, 2, d.imageRoundabouts);
+  s.imageAmenities = within(s.imageAmenities, 0, 2, d.imageAmenities);
   s.imagePreserveSpace = s.imagePreserveSpace === true;
   s.likeness = within(s.likeness, 0, 1, d.likeness);
   s.imageMasks = validMasks(s.imageMasks);
@@ -301,7 +302,7 @@ export const fromSlider = (v: number) => {
   return Math.round(raw / step) * step;
 };
 
-export type NumberKey = 'imageLight' | 'imageContrast' | 'imageColour' | 'imageRelief' | 'buildingDensity' | 'imageDensity' | 'imageHatching' | 'imageContours' | 'imageFloorplans' | 'imageNeighbours' | 'imageRoundabouts' | 'imageTownBias' | 'imageDistrictSize' | 'imageWater' | 'imageStreetSpacing' | 'imageRoadWinding' | 'imageHighlight' | 'likeness' | 'humanize' | 'bearing' | 'tilt' | 'scale' | 'heightScale' | 'detail' | 'pitched' | 'trees' | 'cars' | 'abandon' | 'sunAngle' | 'sunHeight' | 'margin' | 'panelGap' | 'penWidth' | 'speed' | 'titleSize' | 'titleWeight' | 'titleDepth' | 'titleTrack' | 'titleLift' | 'titleStreet' | 'titleSlide' | 'titleTurn' | 'titleReveal';
+export type NumberKey = 'imageLight' | 'imageContrast' | 'imageColour' | 'imageRelief' | 'buildingDensity' | 'imageDensity' | 'imageHatching' | 'imageContours' | 'imageFloorplans' | 'imageNeighbours' | 'imageRoundabouts' | 'imageAmenities' | 'imageTownBias' | 'imageDistrictSize' | 'imageWater' | 'imageStreetSpacing' | 'imageRoadWinding' | 'imageHighlight' | 'likeness' | 'humanize' | 'bearing' | 'tilt' | 'scale' | 'heightScale' | 'detail' | 'pitched' | 'trees' | 'cars' | 'abandon' | 'sunAngle' | 'sunHeight' | 'margin' | 'panelGap' | 'penWidth' | 'speed' | 'titleSize' | 'titleWeight' | 'titleDepth' | 'titleTrack' | 'titleLift' | 'titleStreet' | 'titleSlide' | 'titleTurn' | 'titleReveal';
 export type BoolKey = 'imageCoordinates' | 'imagePreserveSpace' | 'windows' | 'roofHatch' | 'rooftops' | 'details' | 'osmTags' | 'lamps' | 'paths' | 'rails' | 'water' | 'parks' | 'ground' | 'markings' | 'power' | 'life' | 'shadows' | 'autoSun' | 'shadeWalls' | 'frame' | 'marginalia' | 'mono' | 'customLayerPens' | 'customLayerDetail' | 'customBackground' | 'title' | 'titleFront' | 'titleClear' | 'titleShade' | 'titleRound';
 
 const percent = (v: number) => `${Math.round(v * 100)}%`;
@@ -326,6 +327,7 @@ export const FORMAT: Record<NumberKey, (v: number) => string> = {
   imageStreetSpacing: (v) => `${v.toFixed(2)}×`,
   imageRoadWinding: percent,
   imageRoundabouts: percent,
+  imageAmenities: (v) => (v === 0 ? 'Pins only' : percent(v)),
   imageHighlight: (v) => v === 1 ? 'Transparency only' : percent(v),
   likeness: (v) => `${Math.round(v * 100)}%`,
   bearing: (v) => `${Math.round(v)}°`,

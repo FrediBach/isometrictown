@@ -32,6 +32,7 @@ const FIELDS: Record<DialKey, { label: string; min: number; max: number; step: n
   fabric: { label: 'Street pattern', min: 0, max: 1, step: 0.01 },
   imageContours: { label: 'Streets follow image lines', min: 0, max: 1, step: 0.01 },
   imageRoundabouts: { label: 'More roundabouts', min: 0, max: 2, step: 0.01 },
+  imageAmenities: { label: 'Amenities', min: 0, max: 2, step: 0.01 },
   imageRelief: { label: 'Height from image', min: 0, max: 1, step: 0.01 },
   buildingDensity: { label: 'Building density', min: -1, max: 1, step: 0.01 },
   imageDensity: { label: 'Building density from image', min: -1, max: 1, step: 0.01 },
@@ -56,7 +57,7 @@ const GROUPS: { caption: string; keys: MaskKey[] }[] = [
   { caption: 'Streets', keys: ['fabric', 'imageStreetSpacing', 'imageContours', 'imageRoundabouts'] },
   { caption: 'Town from the image', keys: ['imageRelief', 'imageDensity', 'imageHatching', 'imageFloorplans', 'imageHighlight'] },
   { caption: 'Buildings', keys: ['buildingDensity', 'heightScale', 'pitched', 'windows', 'roofHatch', 'rooftops', 'details', 'shadeWalls'] },
-  { caption: 'Town', keys: ['trees', 'cars', 'abandon', 'humanize'] },
+  { caption: 'Town', keys: ['imageAmenities', 'trees', 'cars', 'abandon', 'humanize'] },
 ];
 
 const isSwitch = (k: MaskKey): k is MaskSwitch => (MASK_SWITCHES as readonly MaskKey[]).includes(k);

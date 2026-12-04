@@ -6,7 +6,8 @@ import { toneAt, type Target } from './image-read';
 import { centre, containsSite, Footprints, Index, inShape, overlapsSite } from './image-check';
 import { labelAt, type Zones } from './image-zones';
 import { BUILT } from './image-tone';
-import { pinReach, pinsAt, type PlacedPin } from './image-pins';
+import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
+import { choose, settlementNear } from './image-siting';
 import { pathLength, walk } from './streets';
 import { bestRect, corners } from './shape';
 import type { Building, Town, Way } from './tiles';
@@ -14,6 +15,14 @@ import type { Building, Town, Way } from './tiles';
 const CIVIC_CANDIDATES = new Set(['apartments', 'terrace', 'industrial', 'warehouse']);
 /** Buildings a pinned fire station may not take over. */
 const KEEP = new Set(['church', 'mosque', 'temple', 'school', 'civic', 'hospital', 'shed', 'garage']);
+
+/** The town's own amount of amenities where a point stands, 1 where nothing sets it. */
+export type Amount = (x: number, y: number) => number;
+const one: Amount = () => 1;
+/** A spacing between sites of a kind, closer where the town provides more: none at all where it provides nothing. */
+export const apart = (d: number, f: number) => (f > 0 ? d / Math.sqrt(f) : Infinity);
+/** Whether the town leaves out one of the things it would provide in full, where it provides a share `f` of them; `roll` is that thing's own draw. */
+export const leftOut = (roll: number, f: number) => f < 1 && roll >= f;
 
 /** Keep enough ground between sites of the same use. */
 function catchments() {
@@ -27,17 +36,17 @@ function catchments() {
   };
 }
 
-/** Give neighbourhoods civic services on suitable existing plots, before density changes ordinary houses. */
-export function civicSites(town: Built, { vary, style, pins, set }: Pick<BuildContext, 'vary' | 'style' | 'pins'> & { set: Pick<BuildContext['set'], 'scale'> }): void {
+/** Street chapels on plain terraced houses, and pinned fire stations with no site of their own in the nearest building of a size for one, before density changes ordinary houses. */
+export function civicSites(town: Built, { vary, style, pins, set, amenity = one, placed }: Pick<BuildContext, 'vary' | 'style' | 'pins' | 'amenity' | 'placed'> & { set: Pick<BuildContext['set'], 'scale'> }): void {
   const spaced = catchments();
   const worship = style.id === 'arid' ? 'mosque' : style.id === 'eastAsian' ? 'temple' : 'church';
   for (const tag of town.tagged) if (tag.building === worship) spaced('worship', tag.x, tag.y, 0);
   // Pinned hospitals have lots of their own (`landmarks()`); the town's own keep clear of them.
   for (const p of town.pois) if (p.cls === 'hospital') spaced('hospital', p.x, p.y, 0);
-  // A pinned fire station takes the nearest building of a size for one; the town's own keep clear of it.
+  // A pinned fire station with no site of its own takes the nearest building of a size for one; the town's own keep clear of it.
   const reach = pinReach(set.scale);
-  for (const p of pinsAt(pins, 'build')) {
-    if (p.kind !== 'fire') continue;
+  for (const p of pins ?? []) {
+    if (p.kind !== 'fire' || placed?.has(p.id)) continue;
     let best = -1;
     let bd = reach;
     for (let i = 0; i < town.buildings.length; i++) {
@@ -57,6 +66,7 @@ export function civicSites(town: Built, { vary, style, pins, set }: Pick<BuildCo
     tag.roof = 'flat';
     spaced('fire_station', tag.x, tag.y, 0);
     town.pois.push({ x: tag.x, y: tag.y, cls: 'fire_station', sub: 'fire_station' });
+    (town.pinsMade ??= []).push(p.id);
   }
   for (let i = 0; i < town.buildings.length; i++) {
     const b = town.buildings[i], tag = town.tagged[i];
@@ -65,24 +75,12 @@ export function civicSites(town: Built, { vary, style, pins, set }: Pick<BuildCo
     const p = b.shape[0].pts;
     if (!pointInRing(x, y, p)) continue;
     const area = ringArea(p);
-    let cls: string;
-    if (building === 'apartments' && b.h <= 35 && area >= 600 && vary(x, y, 14700) < 0.25 && spaced('hospital', x, y, 800)) {
-      cls = 'hospital';
-      tag.building = cls;
-      tag.roof = 'flat';
-    } else if (area >= 140 && area < 700 && b.h <= 15 && vary(x, y, 14701) < 0.045 && spaced('fire_station', x, y, 480)) {
-      cls = 'fire_station';
-      tag.building = 'civic';
-      tag.roof = 'flat';
-    } else if (building === 'terrace' && p.length === 8 && area >= 90 && b.h < 16 &&
-        vary(x, y, 14709) < 0.06 && spaced('worship', x, y, 390)) {
-      // A small street chapel serves rows too narrow to merge into a church precinct.
-      tag.building = worship;
-      tag.roof = undefined;
-      b.h = Math.max(10, b.h);
-      continue;
-    } else continue;
-    town.pois.push({ x, y, cls, sub: cls });
+    // A small street chapel serves rows too narrow to merge into a church precinct.
+    const f = amenity(x, y);
+    if (building !== 'terrace' || p.length !== 8 || area < 90 || b.h >= 16 || vary(x, y, 14709) >= 0.06 * f || !spaced('worship', x, y, apart(390, f))) continue;
+    tag.building = worship;
+    tag.roof = undefined;
+    b.h = Math.max(10, b.h);
   }
 }
 
@@ -104,7 +102,7 @@ function churchTone(t: Target, x0: number, y0: number, x1: number, y1: number): 
 }
 
 /** Give a visible European settlement a parish church if the finished layout lacks one. */
-export function parishChurch(town: Built, { cam, target, style, set, cores }: Pick<BuildContext, 'cam' | 'target' | 'style' | 'set' | 'cores'>): Building | undefined {
+export function parishChurch(town: Built, { cam, target, style, set, cores, vary, amenity = one }: Pick<BuildContext, 'cam' | 'target' | 'style' | 'set' | 'cores'> & Partial<Pick<BuildContext, 'vary' | 'amenity'>>): Building | undefined {
   if (!EUROPEAN.has(style.id)) return;
   const [left, top, right, bottom] = cam.rect;
   const homes = [];
@@ -122,7 +120,7 @@ export function parishChurch(town: Built, { cam, target, style, set, cores }: Pi
   const candidates = [];
   for (const { b, tag } of homes) {
     const p = b.shape[0].pts;
-    if (p.length !== 8 || b.h > 18) continue;
+    if (p.length !== 8 || b.h > 18 || leftOut(vary?.(tag.x, tag.y, 14200) ?? 0, amenity(tag.x, tag.y))) continue;
     const { rect, fill } = bestRect(p);
     if (!rect || fill < 0.95 || rect.w < 6 || rect.w > 16 || rect.L < 10 || rect.L > 36 || rect.L < 1.15 * rect.w) continue;
     // Allow for the nave, belfry and spire whichever end of the church faces the street.
@@ -162,7 +160,7 @@ export function parishChurch(town: Built, { cam, target, style, set, cores }: Pi
 
 /** Reserve small car parks off urban streets, including the bays on both sides of each aisle. */
 export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildContext['vary'],
-    placement?: { pins: PlacedPin[]; reach: number; cam: BuildContext['cam'] }): string[] {
+    placement?: { pins: PlacedPin[]; reach: number; cam: BuildContext['cam'] }, amenity: Amount = one): string[] {
   const spaced = catchments();
   const drives: Way[] = [];
   // Narrow paths and rails can pass between the occupancy raster's cell centres.
@@ -191,7 +189,7 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
     if (pin) {
       if (!onSheet(placement?.cam, yard) || !suitable?.(yard)) return false;
     } else if (![0, 2, 4, 6].every(k => labelAt(z, yard[k], yard[k + 1]) === label)) return false;
-    if (!occ.allows(yard, 0) || paths.touches(yard) || paths.touches(driveway) || !spaced('parking', cx, cy, pin ? 0 : 220)) return false;
+    if (!occ.allows(yard, 0) || paths.touches(yard) || paths.touches(driveway) || !spaced('parking', cx, cy, pin ? 0 : apart(220, amenity(cx, cy)))) return false;
     const ax = x + ux * entry, ay = y + uy * entry;
     drives.push({ kind: 'road', cls: 'service', service: 'driveway', width: 4, pts: [x, y, ax, ay] },
       { kind: 'road', cls: 'service', service: 'parking_aisle', width: 5, pts: [ax, ay, ax + ux * 24, ay + uy * 24], ...(pin && { parkingPin: pin.id }) });
@@ -212,7 +210,7 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
   for (const w of town.ways) {
     if (!access(w)) continue;
     walk(w.pts, 12, 45, 12, (x, y, dx, dy) => {
-      if (vary(x, y, 14750) >= 0.16) return;
+      if (vary(x, y, 14750) >= 0.16 * amenity(x, y)) return;
       const side = vary(x, y, 14751) < 0.5 ? -1 : 1;
       place(w, x, y, -dy * side, dx * side);
     });
@@ -230,7 +228,7 @@ const SITE_SIZE = {
 type SiteKind = keyof typeof SITE_SIZE;
 type Site = { x: number; y: number; ux: number; uy: number };
 type Verge = Site & { way: Way; mx: number; my: number; side: number; distance: number };
-type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins'> & Partial<Pick<BuildContext, 'cam'>> & {
+type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam'>> & {
   set: Pick<BuildContext['set'], 'likeness'> & Partial<Pick<BuildContext['set'], 'scale' | 'heightScale'>>;
 };
 
@@ -244,7 +242,7 @@ const WAY_SITES = {
 };
 
 /** Sites along either verge within reach, nearest to the pin first, with room to try further along a long way. */
-function besidePin(ways: Way[], pin: PlacedPin, reach: number, access: (w: Way) => boolean, setback: number): Verge[] {
+function besidePin(ways: Way[], pin: { x: number; y: number }, reach: number, access: (w: Way) => boolean, setback: number): Verge[] {
   const sites: Verge[] = [];
   for (const w of ways) {
     if (w.bridge || !access(w)) continue;
@@ -312,7 +310,7 @@ const OPEN_SITE = new Set(['park', 'meadow', 'suburb', 'rows', 'old', 'blocks', 
 const SITE_AXES = Array.from({ length: 8 }, (_, i) => ({ ux: Math.cos(i * Math.PI / 8), uy: Math.sin(i * Math.PI / 8) }));
 
 /** Look for clear ground within walking distance. Recreation sites favour the park the pin points to. */
-function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pin: PlacedPin, reach: number,
+function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pin: { x: number; y: number; kind: PinKindId }, reach: number,
     grounds: Footprints, suitable: (q: number[]) => boolean, [half, deep]: readonly [number, number]): number[] | undefined {
   const parks = pin.kind === 'cemetery' ? [] : town.green;
   const host = parks.find(a => inShape(a, pin.x, pin.y));
@@ -348,17 +346,20 @@ function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pi
   return edge?.ring;
 }
 
-/** Give the shared renderer the site boundary and, for a court, the particular sport it marks. */
+/** Give the shared renderer the site boundary and, for a court, the particular sport it marks. Without a pin, the town chose the site. */
 function addSite(town: Town, kind: SiteKind, q: number[], x: number, y: number, pin?: string): void {
   const cls = kind === 'pool' ? 'swimming_pool' : kind === 'football' || kind === 'basketball' || kind === 'tennis' ? 'pitch' : kind;
-  town.landuse.push({ cls, shape: [{ pts: q, seam: new Uint8Array(4) }], ...(pin && { sitePin: pin }) });
+  town.landuse.push({ cls, shape: [{ pts: q, seam: new Uint8Array(4) }], ...(pin ? { sitePin: pin } : { reserved: true }) });
   if (cls === 'pitch') town.pois.push({ x, y, cls, sub: kind });
 }
 
-/** Reserve the requested sites before ordinary homes take their lots. */
-export function reservePinnedSites(town: Town, ctx: AmenityContext, blocks: Block[] = []): string[] {
+/**
+ * Reserve sites before ordinary homes take their lots: the pinned ones first, then the town's own
+ * cemeteries. The ids of the pins that got a site.
+ */
+export function reserveSites(town: Town, ctx: AmenityContext, blocks: Block[] = []): string[] {
   const requested = pinsAt(ctx.pins, 'build').filter(p => p.kind in SITE_SIZE);
-  if (!requested.length) return [];
+  if (!requested.length && !ctx.homes) return [];
   const suitable = siteGround(town, ctx), grounds = new Footprints(), made = [];
   const reach = pinReach(ctx.set.scale ?? 0);
   for (const b of town.buildings) grounds.add(b.shape[0].pts);
@@ -373,11 +374,61 @@ export function reservePinnedSites(town: Town, ctx: AmenityContext, blocks: Bloc
     grounds.add(q);
     made.push(pin.id);
   }
+  townCemeteries(town, ctx, blocks, grounds, suitable);
   return made;
 }
 
+/** Half the length and breadth of the burial grounds a town cemetery tries, largest first, m. */
+const CEMETERY_SIZES: [number, number][] = [[45, 32], [36, 25], [27, 19], [20, 14]];
+/** Homes per cemetery in a town, beyond the first; the share of villages with one of their own beside the churchyard; and the least distance between two, m. */
+const CEMETERY_HOMES = 12000;
+const VILLAGE_CEMETERY = 0.5;
+const CEMETERY_SPACING = 1500;
+
+/**
+ * Each settlement's cemeteries, as real towns lay them out: at the edge of the town, on a road,
+ * beside open land, never among works. Towns have one or more, villages often make do with the
+ * churchyard. Pinned cemeteries count among them.
+ */
+function townCemeteries(town: Town, ctx: AmenityContext, blocks: Block[], grounds: Footprints, suitable: (q: number[]) => boolean): void {
+  const h = ctx.homes;
+  if (!h) return;
+  const amount = ctx.amenity ?? one;
+  const sites: [number, number][] = town.landuse.filter(a => a.cls === 'cemetery' && a.sitePin).map(a => centre(a.shape[0].pts));
+  const churches = blocks.flatMap(b => b.lots.filter(l => l.use === 'church').map(l => centre(lotRing(l))));
+  for (const s of [...h.settlements].sort((a, b) => b.seen - a.seen || a.id - b.id)) {
+    const f = amount(...s.core);
+    if (s.seen <= 0 || f <= 0 || s.rank < 1) continue;
+    let wanted = s.rank >= 2 ? 1 + Math.floor((s.seen * f) / CEMETERY_HOMES) : ctx.vary(...s.core, 14211) < VILLAGE_CEMETERY * f ? 1 : 0;
+    wanted -= sites.filter(([x, y]) => settlementNear(h, x, y, 100) === s).length;
+    if (wanted <= 0) continue;
+    // The settlement's rim that shows, where its last houses meet open land.
+    const rim: [number, number, number][] = [];
+    for (let k = 0; k < h.homes.length; k++) {
+      if (h.settlement[k] !== s.id || !h.view[k] || h.edge[k] > 100) continue;
+      const i = k % h.W, j = (k - i) / h.W;
+      const x = h.x0 + (i + 0.5) * h.cell, y = h.y0 + (j + 0.5) * h.cell;
+      if (labelAt(ctx.z, x, y) === 'works') continue;
+      rim.push([x, y, 1 - Math.abs(h.edge[k] - 40) / 100 + (churches.some(([cx, cy]) => Math.hypot(cx - x, cy - y) < 400) ? 0.3 : 0)]);
+    }
+    // Smaller settlements have smaller burial grounds.
+    const sizes = CEMETERY_SIZES.slice(s.rank >= 3 ? 0 : s.rank === 2 ? 1 : 2);
+    let tries = 10;
+    choose(rim, ([x, y, v]) => (sites.some(([a, b]) => Math.hypot(a - x, b - y) < apart(CEMETERY_SPACING, f)) ? -1 : v), ([x, y]) => {
+      if (tries-- <= 0) return false;
+      let q: number[] | undefined;
+      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind: 'cemetery' }, 80, grounds, suitable, size))) break;
+      if (!q) return false;
+      addSite(town, 'cemetery', q, ...centre(q));
+      grounds.add(q);
+      sites.push(centre(q));
+      return true;
+    }, -Infinity, wanted);
+  }
+}
+
 /** Put the town's own recreation beside paths and park entrances, clear of the pinned sites. */
-function parkSites(town: Town, { vary, ground, laid, z }: AmenityContext): void {
+function parkSites(town: Town, { vary, ground, laid, z, amenity = one }: AmenityContext): void {
   if (!town.green.length) return;
   const spaced = catchments(), grounds = new Footprints();
   for (const a of town.landuse) {
@@ -398,7 +449,7 @@ function parkSites(town: Town, { vary, ground, laid, z }: AmenityContext): void 
       const d = -half + (2 * i + 1) * step;
       if (ground.front(cx + ux * d, cy + uy * d) < clearance || ground.under(cx + ux * d, cy + uy * d) !== 'a park') return false;
     }
-    if (!spaced('recreation', cx, cy, 140)) return false;
+    if (!spaced('recreation', cx, cy, apart(140, amenity(cx, cy)))) return false;
     grounds.add(q);
     addSite(town, sport, q, cx, cy);
     return true;
@@ -409,7 +460,7 @@ function parkSites(town: Town, { vary, ground, laid, z }: AmenityContext): void 
     if (length < 9) continue;
     const step = length / Math.max(1, Math.round(length / 100));
     walk(w.pts, step / 2, step, 0, (x, y, ux, uy) => {
-      if (vary(x, y, 14760) >= 0.55) return;
+      if (vary(x, y, 14760) >= 0.55 * amenity(x, y)) return;
       const roll = vary(x, y, 14707);
       const sport = roll < 0.28 ? 'tennis' : roll < 0.56 ? 'basketball' : roll < 0.66 ? 'track' : 'playground';
       const first = vary(x, y, 14703) < 0.5 ? -1 : 1;
@@ -480,7 +531,7 @@ function pinShop(town: Town, { ground, laid, cam }: AmenityContext, pin: PlacedP
 }
 
 /** Ground candidates spreading out from the pin, including places without a road or path. */
-function openSites(pin: PlacedPin, reach: number, step = 12): Site[] {
+function openSites(pin: { x: number; y: number }, reach: number, step = 12): Site[] {
   const sites: Site[] = [{ x: pin.x, y: pin.y, ux: 1, uy: 0 }];
   for (let r = step; r < reach; r += step) {
     const n = Math.ceil(2 * Math.PI * r / step);
@@ -493,7 +544,7 @@ function openSites(pin: PlacedPin, reach: number, step = 12): Site[] {
 }
 
 /** Concentrate the available shops on a well-fronted street within walking distance of each centre. */
-function shoppingStreets(town: Town, ground: BuildContext['ground'], vary: BuildContext['vary'], cores: BuildContext['cores'], likeness: number): void {
+function shoppingStreets(town: Town, ground: BuildContext['ground'], vary: BuildContext['vary'], cores: BuildContext['cores'], likeness: number, amenity: Amount): void {
   const streets = cores.map(() => new Map<Way, number>());
   const plots = [];
   let budget = 0;
@@ -502,7 +553,10 @@ function shoppingStreets(town: Town, ground: BuildContext['ground'], vary: Build
     const way = ground.frontage(x, y, 14);
     if (!way) continue;
     const roll = vary(x, y, 14702);
-    if (roll < 0.10) budget++;
+    const f = amenity(x, y);
+    if (roll < 0.10 * f) budget++;
+    // Where the town provides less, fewer plots may take a shop at all.
+    if (leftOut(vary(x, y, 14212), f)) continue;
     let core = -1, distance = 240;
     for (let k = 0; k < cores.length; k++) {
       const d = Math.hypot(x - cores[k][0], y - cores[k][1]);
@@ -528,18 +582,18 @@ function shoppingStreets(town: Town, ground: BuildContext['ground'], vary: Build
 }
 
 /** Give finished streets shops and stops, and lay out recreation grounds beside paths. */
-export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = reservePinnedSites(town, ctx)): string[] {
-  const { vary, ground, laid, z, cores, set } = ctx;
+export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = reserveSites(town, ctx)): string[] {
+  const { vary, ground, laid, z, cores, set, amenity = one } = ctx;
   const pins = pinsAt(ctx.pins, 'build'), made = [...reservedSites];
   const reach = pinReach(set.scale ?? 0);
-  for (const a of town.landuse) if (a.sitePin) {
+  for (const a of town.landuse) if (a.sitePin || a.reserved) {
     laid.add(a.shape[0].pts);
     if (a.cls === 'swimming_pool') town.pools.push(a.shape);
   }
   parkSites(town, ctx);
   const visible = pins.some(p => p.kind === 'shop' || p.kind in WAY_SITES) ? streetView(town, ctx) : () => true;
   for (const p of pins) if (p.kind === 'shop' && pinShop(town, ctx, p, reach, visible)) made.push(p.id);
-  shoppingStreets(town, ground, vary, cores, set.likeness);
+  shoppingStreets(town, ground, vary, cores, set.likeness, amenity);
   const spaced = catchments();
   const rough = town.cover.filter(a => a.cls === 'wetland' || a.cls === 'scrub' || a.cls === 'rock');
   rough.push(...town.landuse.filter(a => a.cls === 'quarry'));
@@ -589,16 +643,17 @@ export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = res
       if (w.kind === 'road') {
         const [x, y] = at(0, w.width / 2 + 2);
         if (ground.under(x, y) || laid.covers(x, y) || reserved.covers(x, y)) continue;
-        if (labelAt(z, x, y) === 'works' && vary(x, y, 14704) < 0.15 && spaced('fuel', x, y, 350)) {
+        const f = amenity(x, y);
+        if (labelAt(z, x, y) === 'works' && vary(x, y, 14704) < 0.15 * f && spaced('fuel', x, y, apart(350, f))) {
           town.pois.push({ x, y, cls: 'fuel', sub: 'fuel' });
-        } else if (vary(x, y, 14705) < 0.24 && spaced('bus', x, y, 150)) {
+        } else if (vary(x, y, 14705) < 0.24 * f && spaced('bus', x, y, apart(150, f))) {
           town.pois.push({ x, y, cls: 'bus', sub: 'bus_stop' });
         }
         continue;
       }
-      if (w.kind !== 'path' || vary(mx, my, 14706) >= 0.20) continue;
+      if (w.kind !== 'path' || vary(mx, my, 14706) >= 0.20 * amenity(mx, my)) continue;
       const [x, y] = at(0, 16);
-      if (meadowTrack(w) && campGround(x, y) && spaced('campsite', x, y, 550)) {
+      if (meadowTrack(w) && campGround(x, y) && spaced('campsite', x, y, apart(550, amenity(x, y)))) {
         town.pois.push({ x, y, cls: 'campsite', sub: 'camp_site' });
       }
     }

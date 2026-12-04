@@ -216,7 +216,7 @@ export class Ground {
 
   constructor(t: Pick<Town, 'ways' | 'water' | 'streams' | 'green' | 'wood' | 'plazas' | 'landuse'>, reserved: number[][] = []) {
     for (const ring of reserved) (this.pinnedSites ??= new Footprints()).add(ring);
-    for (const a of t.landuse) if (a.sitePin) (this.pinnedSites ??= new Footprints()).add(a.shape[0].pts);
+    for (const a of t.landuse) if (a.sitePin || a.reserved) (this.pinnedSites ??= new Footprints()).add(a.shape[0].pts);
     for (const w of t.ways.filter(w => w.kind !== 'rail' || w.streetTram))
       for (let k = 2; k < w.pts.length; k += 2) {
         const s = { way: w, ax: w.pts[k - 2], ay: w.pts[k - 1], bx: w.pts[k], by: w.pts[k + 1], r: w.kind === 'road' ? w.width / 2 : 0 };
@@ -426,9 +426,11 @@ export function plausibility(town: Town): string[] {
     }
     if (ground.front(cx, cy) > FRONTS) note('a building fronts no street', cx, cy);
   });
+  // A cemetery set aside for the town keeps its own trees.
+  const yards = town.landuse.filter((a) => a.cls === 'cemetery' && (a.sitePin || a.reserved));
   for (const t of town.trees) {
     const on = ground.under(t.x, t.y, t.r);
-    if (on) note(`a tree stands on ${on}`, t.x, t.y);
+    if (on && !(on === 'a reserved site' && yards.some((a) => inShape(a.shape, t.x, t.y)))) note(`a tree stands on ${on}`, t.x, t.y);
     if (near.at(t.x, t.y).some((j) => pointInRing(t.x, t.y, bs[j].shape[0].pts))) note('a tree stands in a building', t.x, t.y);
   }
   return [...found].map(([what, f]) => `${what}: ${f.n} (first at ${f.x.toFixed(0)}, ${f.y.toFixed(0)})`);

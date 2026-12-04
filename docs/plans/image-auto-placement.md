@@ -1,0 +1,600 @@
+# Auto-placement in image mode: plan
+
+**Status (2026-12-04):** S0 (plumbing), S1 (homes and settlements) and S4 (civic buildings) are built, with the hand estimates of §3.4. S2 (the amenity lab), S3 (the picture) and S5–S9 are next. Decisions 1 and 2 of §14 are settled: existing drawings may change, as long as Amenities covers the full range, from nothing but pins at 0 to about eight times real towns at 200%. The other decisions still assume their recommendation.
+
+**Notes from S0.**
+- *Amenities* (`imageAmenities`) sits in the Pins section and in masks. `amenityFactor()` maps it to a multiplier: as set up to 100%, then growing to eight times at 200%, so the top of the slider reaches well past the old rolls. Each existing roll is scaled by the factor where it stands, and spacings are divided by its square root. `leftOut()` gates what isn't a roll, and never leaves anything out at 100% or more, so the default drawing was byte-identical after S0.
+- *Not under Amenities:* signals and crossings keep their learnt rates (roundabouts have More roundabouts); the renderer's own fountain or statue on every square stays; orchards, vineyards, marsh, scrub, rock and quarries follow style and picture, not the slider. A town at 0 therefore still has crossings and square monuments. §8.1 and §7.5 bring those under the planner.
+- *Pin outcomes by id.* Landmark and fire-station pins report the site their placer made (`Built.pinsMade` for fire stations put in a building), checked against a building of the kind within reach, so the town's own schools can't make a failed pin look placed.
+- *The sites stage.* `imageLayout()` is `siteLayout(streetLayout(…))`. Car parks, landmarks, fire stations, keeps and square monuments are chosen on a clone of the streetscape, cached on their own key (Amenities, `SITE_KEYS` masks, `site`-stage pins). Moving the slider or such a pin no longer re-traces the streets. Pin stage `site` is new; the fire pin moved there from `build`. Car parks now come after the railway and rock outcrops; no golden changed.
+- *The lab* prints the settlements and each kind's count where it shows, writes `<case>-sites.json` (sheet positions, for close-ups), and takes `--amenities`.
+
+**Notes from S1.**
+- `homesOf()` in `src/image-siting.ts`, on a 25 m grid over the land plan. Settlements close gaps under 100 m. An open settlement takes at least the rank of its fabric. Each cell knows whether it shows on the sheet (`view`), and each settlement its homes in view (`seen`).
+- The plan reaches well beyond what shows (box and margins), so rates use homes in view: the gradient at A3 1:2500 holds 12,900 homes in its plan but about 5,000 on the sheet.
+
+**Notes from S4.**
+- *Capacity.* A radius alone let one church cover a whole old town. So a site serves the homes within its reach nearest first, up to as many as one site serves (`Coverage.serve(…, most)`). Catchments are summed as the square of the circle's area from running sums, interpolated across cells, so each candidate costs four lookups.
+- *Hand estimates now in the code:* worship 2,000 homes, 600 m in older fabric and 1 km in suburbs, at least 40 homes; schools 1,500 homes within 700 m, settlements of 400 homes and up; hospitals one per 25,000 homes in view, fractional by seed, 3 km apart; fire stations 12,000 homes within 1.5 km as the crow flies (not yet by street, §5.5), villages from 150 homes; town halls in every small town and up and 60% of villages, within 400 m of the core; cemeteries in every town plus one per 12,000 homes, and half the villages.
+- *Where.* Churches, schools and hospitals take runs of lots, with sites of their own (`pinnedSite()` at the chosen point, reach 60 m) where the lots run out. Fire stations always stand on sites of their own with an apron, on non-service roads. Cemeteries take the rim of a settlement (within 100 m of its edge, not in works) through `findPinnedSite()`, in four sizes from 90 × 64 m down. They are `reserved` areas, protected like pinned sites, with conifers and broadleaf trees in a 9 m band inside their edge.
+- *Hospitals are rare now:* the old roll made a quarter of large apartment blocks hospitals. In the lab, one appears per city-sized view at 1:8000 and none at 1:2500.
+- *Results.* Likeness lab at 1:1000, 1:2500 and 1:8000 (24 drawings) against S1: mean likeness 46.8 → 46.7, *follows* 0.676 → 0.674; drawings take up to 7% longer at 1:8000 and about as long at finer scales. The disc lost most: −1.1 at 1:1000 and −0.8 at 1:2500, where a fire station, a cemetery and a school now stand beside a village in a dark disc on pale ground. Its golden's floor moved from 0.445 to 0.436; the other goldens moved by 0.002 or less. Close-ups checked by eye: the disc village's fire station (engines on the apron), the gradient's cemetery at the town's edge, a school among rows.
+- *Not done yet:* fire cover by street distance, the old edge for cemeteries (§3.3; the rim stands in), courtyard schools in perimeter blocks, the steeple cue (S3), and learnt values (S2).
+
+Pins let you put a church, a pitch or a petrol station exactly where you want it. But a town laid out from a picture should already have what real towns of its size have, standing where real towns put them, and where the picture suggests them. Today image mode places some of these kinds by itself. Each uses its own die roll (`vary(x, y, 14705) < 0.24`), a fixed spacing or a fixed grid. Others never appear unless pinned. This plan replaces those rules with one **siting planner**. It works out who lives where, knows from real towns how many of each thing a town like this has and where they stand, reads the picture for places where a thing would make the drawing look more like it, and puts each thing up with the same code its pin uses.
+
+Read [image-mode.md](image-mode.md) first, especially the notes on pins and masks, §8 (zoning), §12.4 (landmarks) and §13 (ground). Read [coordinates.md](../coordinates.md) for determinism.
+
+**Contents:** 1 What it does · 2 Where things stand · 3 The siting planner · 4 The amenity lab · 5 Civic buildings · 6 Recreation · 7 Streets and shops · 8 Monuments and keeps · 9 Ground · 10 Settings, interface and catalogue · 11 Changes to existing code · 12 Testing · 13 Milestones · 14 Decisions for you · 15 Risks · 16 References
+
+---
+
+## 1. What it does
+
+- **Every pin kind can also be placed by the town.** The town places each of the 36 pin kinds itself, in numbers that suit the town, wherever there is room. A pin is then a way to choose a place, not the only way to get the thing at all.
+- **How many comes from real towns.** Rates, catchments and spacings are learnt from real places by a new lab (§4), as the junction, adjacency and floorplan labs already do for their tables. Until the lab has run, hand estimates (§3.4) stand in, as the hand material table did before calibration.
+- **Where comes from three things.** The first is what real towns prefer: a school beside a park, a cemetery at the old edge of town, fuel on the road into town. The second is how the town is laid out: who lives within reach, which streets carry the traffic, where the settlement ends. The third is the picture: a pale rectangle in a green area wants to be a pitch, and a thin dark upright stroke wants to be a steeple.
+- **One placer per kind.** The code that puts up a pinned school also puts up the town's own. The town only chooses the point (§3.9). The two can't drift apart, and every rule that keeps a pinned site believable holds for the town's own sites too.
+- **Pins come first and count.** A pinned school serves its neighbourhood, so the town doesn't put another one beside it (§3.10).
+- **One slider.** **Amenities**, from 0 to 200% (default 100%), sets how much the town provides by itself. At 0 the town has only what the pins ask for. Masks can set it locally (§10).
+
+The rules of [image-mode.md §3](image-mode.md#3-rules-the-mode-keeps) hold: map mode is unchanged, nothing fetches at run time, the same picture and settings give the same SVG, and *believable beats like*: the picture only ranks sites that already pass every hard rule.
+
+---
+
+## 2. Where things stand
+
+Each pin kind, what image mode places without a pin today, and what is missing.
+
+| Pin | Catalogue entry | Placed by the town today | Missing | § |
+| --- | --- | --- | --- | --- |
+| Place of worship | `kind-worship` | A church beside each square of 600 m² or more outside suburbs. One in each 500 m parish grid cell with 30 open lots and none within 350 m. Street chapels on 6% of plain terraced houses, 390 m apart (`civicSites()`). A parish church for European towns with 30 homes and none in view (`parishChurch()`). | Spacing comes from a fixed grid, not from how many people live there. Only a church whose lot is twice its footprint gets a churchyard. | 5.2 |
+| Town hall | `town-hall-flags` | One per drawing: beside the largest square, or else nearest the main core. | A second village on the sheet gets none. | 5.3 |
+| School | `kind-civic` | Beside each park of 1 ha or more in suburbs and rows, 700 m apart, with a pitch (`pitchBy()`). | Where there is no large park, there is no school. Old town, blocks and towers never get one, and there are no secondary schools. | 5.1 |
+| Hospital | `hospital-helipads` | A quarter of apartment blocks of 600 m² or more and under 35 m, at most one per 800 m. | In effect one for every 800 m of flats, and none anywhere else. It is a converted block, not a hospital site. | 5.4 |
+| Fire station | `emergency` | 4.5% of buildings of 140–700 m², 480 m apart. | Chosen at random, not to cover the town. It may face a lane and has no apron. | 5.5 |
+| Cemetery | `cemeteries` | A churchyard round a church whose lot is twice its footprint. | No town cemetery. | 5.6 |
+| Football pitch, running track | `pitches` | Football pitches only beside schools. Tracks on a tenth of park recreation sites. | No sports grounds. | 6.1 |
+| Tennis, basketball | `pitches` | Single courts beside park paths (`parkSites()`). | No tennis clubs, and no courts on estates. | 6.2 |
+| Swimming pool | `pools` | Pools in back gardens only. | No public pools or lidos. | 6.3 |
+| Playground | `playgrounds` | About one park-path site in five, at least 140 m from other recreation. | Only in parks. None in courtyards or on estates. | 6.4 |
+| Campsite | `campsites` | A fifth of meadow-track stretches, 550 m apart. | Not drawn to water, woods or beaches. | 6.5 |
+| Bus shelter | `bus-stops` | 24% of tertiary-and-up segments, 150 m apart. | No routes. Stops stand too close, aren't paired and aren't at schools or squares. | 7.1 |
+| Petrol station | `fuel` | 15% of main-road spots in works zones, 350 m apart. | None on roads into town or in villages. | 7.2 |
+| Car park | `parking` | 16% of 45 m stretches in works, blocks and the main streets of rows, 220 m apart. | Not where people drive to. | 7.3 |
+| Shop front | `shop-fronts` | A tenth of terraces and flats, most on one high street per core (`shoppingStreets()`). | No local parades and no corner shops. | 7.4 |
+| Roundabout, traffic lights, crossing | `roundabouts`, `street-markings` | Learnt per junction from 80 real places (`image-junctions.ts`). | They ignore the picture and what stands nearby: a school gate, a bus stop, a fire station. | 7.5 |
+| Fountain, statue | `fountains` | The renderer's `squares()` puts one on every square of 400–40,000 m². | No pocket squares, roundabout islands or park crossings. | 8.1 |
+| Castle keep | `castles` | One freestanding keep in a roomy old-town or terraced courtyard. | No keeps at the edge of town, by water or above a park, and no difference between styles. | 8.2 |
+| Orchard, vineyard | `orchards`, `vineyards` | 12% and 11% of farm parcels, at random. | Style, setting and picture play no part. | 9.1 |
+| Marsh, scrub | `marsh`, `scrub` | Meadow within about 30 m of water, or about 24 m of woods. | Streams, rough ground, dry styles and the picture play no part. | 9.2 |
+| Rock and scree | `rock` | Pits beside rural roads, 500 m apart, and outcrops on a 120 m grid. | The same in every style. | 9.3 |
+| Park, wood, water, square, fields, meadow, sand, allotments | `parks`, `woods`, … | Zoned from the picture. | Nothing for the zones themselves (§9.4). | 9.4 |
+
+---
+
+## 3. The siting planner
+
+### 3.1 One pass, in the stages pins use
+
+```
+zones ──► homes (§3.2) ──► settlements (§3.3) ──► budgets (§3.4)
+                                                     │
+layout stage (imageLayout):                          ▼
+  streets ─► blocks ─► pins ─► anchors: town halls, worship, schools, hospitals, fire stations,
+                               keeps, monuments ─► car parks and street controls they bring
+build stage (imageBuild):
+  pinned sites ─► the town's sites: cemeteries, sports grounds, pools, courts, campsites
+              ─► buildings ─► shops, bus stops, fuel, playgrounds
+```
+
+Each kind's own sites are chosen in the stage where its pin is put up, straight after the pins: a layout key for the streets, a sites key for car parks, landmarks and monuments, and a build key for the rest. The fire station pin moves from the build stage to the sites stage, so a station can get a site of its own (§5.5).
+
+Choosing sites must not re-trace the streets. `imageLayout()` gets a **sites stage**. Its cache key is the street layout's key plus Amenities and the `site`-stage pins, so moving the slider or a landmark pin reuses the streets and blocks (about 1 s at A3 1:2500) and redoes only the sites.
+
+The planner lives in `src/image-siting.ts` and draws nothing. Salts 14200–14399 are reserved for it. Grep before taking one. The salts of the rolls it replaces (such as 14066/14067 for the parish grid, 14700/14701 for hospitals and fire stations, 14705 for bus stops and 14750 for car parks) stay retired and aren't reused.
+
+### 3.2 Homes: who lives where
+
+Catchments and budgets need to know where people live, before any building stands. `homes(zones, style)` gives each zone cell a **homes index**: an estimate of dwellings from its label and level.
+
+| Label | Homes per hectare, level 0 → 1 (hand estimate) |
+| --- | --- |
+| `suburb` | 10 → 30 |
+| `rows` | 35 → 70 |
+| `old` | 50 → 120 |
+| `blocks` | 90 → 200 |
+| `towers` | 120 → 300 |
+| `works` | 0. It gives **jobs** instead, which car parks, fuel and bus routes read. |
+
+It is an index, not a census. The amenity lab (§4) runs the same function over real places labelled with the same zones and learns its rates *per unit of this index*. Whatever the index gets wrong about absolute numbers cancels out between the lab and the drawing. Only the shape of the function (how much more a level-1 block holds than a level-0 suburb) has to be right, and the lab checks that against real footprints and storeys.
+
+### 3.3 Settlements and their rank
+
+Built land closed over 100 m gaps, in connected pieces, gives **settlements**. Each has its homes, its core (the nearest of `st.cores`, or the middle of its densest part), an **edge distance** per cell (`chamferDistance()` from open land) and an **old edge**: where older fabric (`old`, `rows`, `blocks`) meets `suburb`. Real towns put cemeteries, sports grounds and fire stations on the edge of the town as it was when they were built.
+
+A settlement's **rank** (hamlet, village, small town, town, city) comes from its homes. A drawing at 1:1000 sees perhaps 400 m of a city, so a settlement that runs off the plan is an **open** settlement. Its rank is the larger of what its homes say and what its densest fabric implies: `towers` or `blocks` mean at least a town. Rank decides which kinds every settlement of that size has at least one of, as central-place theory would have it (Christaller): a village has a church and a pitch, and a town also has a secondary school and a pool.
+
+### 3.4 How many of each
+
+Each kind is one of three types:
+
+- **Presence kinds** (town hall, hospital, secondary school, pool, castle). For each settlement, the expected number is `E = presence(rank, style) + rate(style) × homes`. Its whole part is placed, and one more where `vary(core, salt) < frac(E)`. For an open settlement, `homes` counts only what lies in the plan, so a 1:1000 view of a big town shows a hospital now and then, as the seed has it, and not always.
+- **Covering kinds** (primary schools, playgrounds, worship in towns, fire stations, bus stops on their routes). The town places sites until the learnt share of homes (starting at 80%) is within the catchment of one, by walk or, for fire stations, by drive along the streets. The number follows from the coverage, capped at 1.5 × the rate's expectation.
+- **Generated kinds** (car parks, crossings, shops on parades). These come with the anchors that draw them (§3.12).
+
+Amenities multiplies every rate and presence, divides catchments and spacings by √Amenities, and is read where each site stands, so masks can raise or lower it locally.
+
+Starting values, to be replaced by the lab's:
+
+| Kind | Type | Starting value | Catchment or spacing |
+| --- | --- | --- | --- |
+| Primary school | covering | 1 per 1,500 homes | 700 m walk |
+| Secondary school | presence | towns from 6,000 homes | 2.5 km |
+| Place of worship | presence in villages, covering in towns | 1 per village; 1 per 2,000 homes | 600 m in old town and rows, 1 km in suburbs |
+| Town hall | presence | 1 per settlement of village rank and up | – |
+| Hospital | presence | 1 per 25,000 homes | 3 km apart at least |
+| Fire station | covering | villages from 500 homes; towns covered within 2 km by street | 2 km drive |
+| Cemetery | presence | villages without a large churchyard, and towns: 1, plus 1 per 12,000 homes | 1.5 km |
+| Sports ground | presence | villages from 300 homes; towns 1 per 3,000 | 1.5 km |
+| Tennis club | presence | 1 per 4,000 homes | 1 km |
+| Public pool | presence | 1 per 15,000 homes, more in warm styles | 3 km |
+| Playground | covering | – | 400 m walk; 150 m apart |
+| Bus stop | covering along routes | every 350 m of route | 200 m apart |
+| Petrol station | presence | 1 per 3,000 homes, on main roads | 800 m apart |
+| Shop parade | covering | outside the core, 1 per 2,000 homes | 600 m |
+| Campsite | per area | 1 per 3 km of shore or wood edge in open country | 1.5 km apart |
+
+### 3.5 Candidates
+
+Every kind draws its candidate points from a few shared sources. Each source is computed once per stage, in a fixed order, on map-fixed keys:
+
+- **Lots**: open lots and runs of them (the `entries` of `landmarks()`).
+- **Verges**: points every 25 m along ways of each class, both sides (`besidePin()` without a pin).
+- **Junctions**: graph nodes with their arms and classes.
+- **Open ground**: a jittered 20 m grid (map-fixed, `B.cell`-style) over parks, meadow and the open parts of built zones that `siteGround()` allows.
+- **Squares, courtyards, shores and wood edges**: `town.plazas`, `Block.court`, the water and wood outlines walked at 25 m.
+- **Edges**: cells at a settlement's edge or old edge (§3.3).
+- **Cues**: points where the picture asks for a kind (§3.7).
+
+Candidates are kept only inside `box` (what can show) and on one panel of a multi-sheet layout (`onSheet()`).
+
+### 3.6 What real towns prefer
+
+`prefer(c)` scores a candidate's context by how much likelier it is at real sites of the kind than at random points of the same zones. It is a naive-Bayes sum of learnt log-ratios over a few binned features:
+
+- the zone label under it;
+- distance to the settlement's core and to its edge or old edge;
+- the class of the street it fronts, and distance to the nearest primary or secondary road;
+- distance to a park, a square, water and a wood;
+- distance to the kinds it goes with or keeps away from: school to park, church to square, fuel to a main junction, cemetery to a church.
+
+The lab (§4) learns each table per style, smoothed towards the pooled one, as the junction lab does. Hard rules aren't in `prefer()`: a candidate either passes the kind's placer (§3.9) or it doesn't.
+
+### 3.7 What the picture asks for
+
+`fit(c, kind, axis)` measures how much the drawing would gain in likeness if the kind stood at `c`, turned along `axis`. It reads the target as zoning does (tone alone, or OKLab under the reference pens when colour counts), so pens never move a site.
+
+1. **Tone gain.** The footprint, and for tall things its walls up to their height, is projected onto the sheet. Over the target cells it covers, the planner compares the target with the zone's material (`material(label, level, warmth)`) and with the kind's own material: `gain = mean(|t − m_zone| − |t − m_kind|) / ΔE₀`. The kinds' materials are calibrated like the zones' (§11: `npm run calibrate -- --sites`). A pitch is paler than the houses round it, a cemetery sits between park and housing, and a hospital is a large dark mass.
+2. **Outline fit.** The mean `edge` along the projected outline, weighted by how well each side runs along `dir`. A pitch whose touchlines lie on the picture's edges scores high.
+3. **Signature.** Some kinds have a look: lighter than their surround and rectangular (pitch, court, car park), lighter and bluer (pool), a small dark spot (fountain, statue), a light disc or ring (roundabout, running track), or a thin dark upright line above the site (a steeple, read where the spire's tip would fall on the sheet). The contrast between the inside and a ring round it must have the kind's sign, or `fit` is 0.
+
+Each candidate is tried at the street's angle, at the eight axes of `SITE_AXES`, and along the picture's local `dir` brought onto the ground, so a rectangle in the picture gets a pitch lying along it.
+
+**Cue points.** So that a pale rectangle in the middle of a suburb gets a candidate even where no rule would make one, a scale-space blob detector (Lindeberg 1998) runs over `tone`. It uses a difference of Gaussians at the projected half-width of each kind with a signature, at the drawing's scale and tilt, built from `blur()`. Its local extrema of the right sign and strength become candidates for the kinds whose signature fits. Summed-area tables of `tone` and `edge` keep each candidate's means cheap. The pass should take under 40 ms at A3.
+
+### 3.8 Choosing sites
+
+For each kind, in the order of §3.12, the planner takes candidates greedily by
+
+```
+value(c) = cover(c) / need + prefer(c) + L(c) · fit(c) + view(c)
+```
+
+- `cover(c)` is the homes newly brought within the catchment, and `need` the homes one site serves.
+- `L(c)` is Likeness where `c` stands, so at Likeness 0 the picture only acts through zoning.
+- `view(c)` is a small bonus for a site that shows: on the sheet, where the target has weight, and for flat things not behind a tall zone. At the layout stage that test uses the zones' typical heights (`HEIGHT`). At the build stage it uses `streetView()`.
+
+Each pick is the best candidate whose settlement still has budget, at least the learnt spacing from others of its kind. Its placer is tried. If the placer fails, the candidate is dropped and the next is taken. Gains only fall as sites are added, so a lazy greedy (Minoux 1978) keeps this near linear. This is the greedy answer to the maximal covering location problem (Church and ReVelle 1974). It is no optimum, but it is stable and easy to reason about. Ties break by `vary(x, y, salt)`, never by an array order that could depend on caching.
+
+The weights all start at 1 and are tuned in the likeness lab against two things: likeness, and how typical the result is of real towns (the lab's held-out log-likelihood, §4).
+
+### 3.9 One placer per kind
+
+The pin code already knows how to fit each kind near a point. The planner reuses it, with the pin taken out of the signature:
+
+```ts
+/** Put a kind up near a point, as its pin would, within `reach`; `pin` names the pin it stands for, if any. */
+type Placer = (at: { x: number; y: number; axis?: [number, number] }, reach: number, c: SiteContext, pin?: string) => Site | null;
+```
+
+| Placer | From | Kinds |
+| --- | --- | --- |
+| `onLots` | `run()` in `landmarks()` | worship, town hall, school, hospital |
+| `ownSite` | `pinnedSite()` | the same, plus castle, pocket square and the new fire station and cemetery chapel |
+| `openSite` | `findPinnedSite()` and `addSite()` | cemetery, pitches, courts, track, pool, playground |
+| `verge` | `besidePin()` and `WAY_SITES` | bus, fuel, campsite |
+| `carPark` | `place()` in `parkingSites()` | car park |
+| `frontage` | `pinShop()` | shop |
+| `inSquare` | `monumentInSquare()` and `placeCatalogueLandmark()` | fountain, statue |
+| `junction` | the pin handling in `streets()` | roundabout, signals, crossing |
+
+A pin calls its placer with `pinReach()`. The planner calls it with a short reach (one lot, 25 m), because it has already chosen the point. Hard rules (`Ground.clear()`, `occ.allows()`, `onSheet()`, `printableSite()`, the street rules) live in the placers, so they hold for both.
+
+### 3.10 Pins and the town's own
+
+- **Pins first.** As today, in pin order, before any of the town's own sites of their stage.
+- **Pins are supply.** A placed pin covers its catchment and counts against its settlement's budget. The ad hoc `spaced()` and `near()` checks that keep the town's sites off pinned ones today become one `Supply` registry per kind, shared by pins and the town's own sites.
+- **Outcomes by id.** Landmark pins report success by looking for any building of their kind within reach (`PIN_FOUND`). Once the town places many more schools, a failed pin would often look placed. Every placer returns the site it made, tagged with the pin's id, and `pinOutcomes()` reads those, as it already does for amenities.
+- **Locality.** A site's value depends only on homes and supply within about twice its catchment. So moving a pin moves only the town's own sites near it, and a test holds that (§12).
+
+### 3.11 Seen, and big enough to see
+
+The planner draws nothing, but it asks the same level-of-detail rules the renderer does, as image mode's buildings already do (rule 5 in AGENTS.md). A kind is placed only where `shows(cam, LOD.<rule>, size)` says its marks will show. Ground uses such as cemeteries and sports grounds still take their ground at coarse scales, since the land reads even when the headstones and goal posts don't. Anchors that stand tall (churches, hospitals, keeps) are checked with `printableSite()`, as pinned keeps are, so the spire lands inside the drawing area and clear of reserved paper (Preserve empty space).
+
+### 3.12 Anchors first, then what they bring
+
+Real towns put things together, so the order matters:
+
+1. **Anchors**, in this order: town halls (they need the squares), places of worship, schools, hospitals, fire stations, keeps.
+2. **What anchors bring:**
+   - a square in front of a town hall or church that has none (a pocket square, §8.1);
+   - a churchyard;
+   - a school's pitch or yard;
+   - a car park with bays to match the anchor (§7.3);
+   - a crossing at a school gate and traffic lights near a fire station (§7.5);
+   - a bus stop for a secondary school or a hospital (§7.1).
+3. **Ground uses**, which reserve land before houses take it (build stage): cemeteries, sports grounds, pools, tennis clubs, campsites.
+4. **Street things** after the buildings: shops, bus stops along their routes, fuel, playgrounds.
+
+The town ends up with recognisable clusters: a civic centre (square, town hall, church, fountain, shops, bus stop, a car park at the edge of the core); a school with its yard, pitch, crossing and stop; a sports ground with its car park at the edge of town; and a leisure corner by the water (lido, beach, campsite, car park).
+
+---
+
+## 4. The amenity lab (`npm run amenities`)
+
+The lab learns the tables of §3.4 and §3.6 from real places, as the junction lab learns junction control. It writes `src/image-amenity-data.ts` (generated; don't edit by hand).
+
+- **Places.** The adjacency lab's 60 places and the junction lab's 20 town edges, plus about 20 villages and rural places (`lab/amenity-places.ts`) for what centres lack: campsites, cemeteries, sports grounds, orchards, vineyards, quarries.
+- **Sources.** Most of it comes from the tiles, through the usual loader and `lab/.cache`. The tiles carry the points (`KEY_POIS`: worship, schools, town halls, hospitals, fire stations, fuel, campsites, bus, castles, pitches, shops), land use (cemetery, pitch, playground, track, quarry), cover (orchard, vineyard, wetland, scrub, rock, sand, allotments) and pools. What the tiles lack comes from one Overpass query per place, cached like the junction lab's: `amenity=fountain`, `historic=memorial` and statues, `amenity=parking` areas, `highway=bus_stop` nodes, `leisure=playground` points and `sport=*` on pitches.
+- **Labels and homes.** The adjacency lab's zone labelling on an 8 m grid, with levels from building coverage within 40 m. `homes()` (§3.2) runs over it, with settlements and ranks as §3.3 has them. The same functions run on both sides.
+- **What it measures**, per kind and per style (from 3 places of its own), pooled, and each smoothed towards the level above (with the weight of 12 sites, as the junction lab does):
+  - rate per 1,000 homes, by zone mix;
+  - presence: the chance a settlement of a given size has at least one, as a logistic curve fitted on settlements wholly inside the place;
+  - catchment: the distance from homes to the nearest site (median and 80th percentile), straight and by street;
+  - spacing: the distance to the nearest site of the same kind (5th and 50th percentiles);
+  - context: the binned features of §3.6 at sites, against random points of the same zones;
+  - size: site areas (cemetery m² per home, car-park bays per anchor kind, courts per tennis club).
+- **Checks.** `--eval` leaves one place out at a time and scores how well the learnt context tables predict where its real sites stand, against the hand priors. This works like the adjacency lab's held-out score (nats per site, higher is better). `--report` prints rates and presence by style. `--places a,b` reads some places only, without writing. `--homes` writes PNGs of the homes index beside real footprints × storeys, to check the shape of §3.2 by eye.
+- **Bias.** OpenStreetMap maps some kinds unevenly: playgrounds, crossings and bus stops are often missing. Rates for those are floors. The report flags a place whose count is far below its style's median, and Amenities is there to raise them.
+
+---
+
+## 5. Civic buildings
+
+### 5.1 Schools
+
+- **How many.** Primary schools by covering, with the learnt walking catchment. Secondary schools by presence in towns. A pinned school is supply.
+- **Where.**
+  - Candidates are runs of lots (`onLots`, frontage from `PINNED_FRONT.school`) and sites of their own (`ownSite`) in suburbs, rows, blocks and old town.
+  - The existing rule becomes a strong preference: beside a park, with its pitch inside (`pitchBy()`).
+  - Schools prefer a minor or tertiary street within 150 m of a main road, away from works. This follows Perry's neighbourhood unit, with the school at the middle of its walk.
+  - In old town and perimeter blocks, a school takes one street side of a block with its yard in the courtyard, where the courtyard is clear.
+- **Picture.** A flat-roofed hall and yard are paler than terraced rows: tone gain, plus outline fit for the yard's rectangle.
+- **Brings.** A pitch: in the park, or on its own ground for a secondary school, with a running track where it fits. A crossing at the gate. A bus stop for a secondary school.
+
+### 5.2 Places of worship
+
+- **How many.** Presence per village, and covering in towns. The style already decides the building (church, mosque or temple). The lab decides how close they stand. A North American main street can carry several churches a block apart, where a European parish keeps 350 m or more.
+- **Where.** Today's rules become preferences:
+  - beside a square (strongest);
+  - in the oldest fabric (old town, then rows, blocks, suburbs);
+  - on a corner of main streets, or at the head of a long straight street;
+  - facing a park.
+  
+  A village church prefers a site with room for its churchyard. The parish grid (salts 14066/14067), the street-chapel roll (14709) and `parishChurch()` become cases of the covering: a street chapel is the small form where no run of lots is long enough.
+- **Picture.** A steeple cue (§3.7): a short, thin, dark upright line (`ridge` −1 with `dir` within 20° of vertical), as long as the projected spire. The church goes where its spire's tip would fall on that line. `churchTone()`'s check (no spire into reserved paper or near-white highlights) applies to every church.
+
+### 5.3 Town halls
+
+- **How many.** One per settlement where the style's presence curve says so (some styles give every village one), never two. A pinned hall is the only one in its settlement, as today.
+- **Where.** On the settlement's own largest square, or else nearest its own core. A village hall stands beside its church or green. A hall without a square gets a pocket square in front (§8.1), flag and all (`town_hall` point).
+
+### 5.4 Hospitals
+
+- **How many.** Presence by homes, fractional by seed (§3.4), at least 3 km apart. This replaces the conversion of a quarter of the large apartment blocks (salt 14700). Drawings will have far fewer hospitals, which is what real towns have.
+- **Where.** A site of its own (`ownSite('hospital')`) on a primary or secondary road, between core and edge, never on old-town lanes. It comes with a car park and an ambulance (the renderer's seven in ten). Large ones get the helipad on the roof.
+- **Picture.** A broad dark mass: the tone gain of a slab of four to six storeys.
+
+### 5.5 Fire stations
+
+- **How many.** Covering by drive: distance along the street graph (Dijkstra from each candidate's node), not straight-line distance. Villages above the presence threshold get a small two-bay station. This replaces the 4.5% roll (salt 14701).
+- **Where.** A site of its own, beside a tertiary or busier road, within 60 m of a junction. It has a 12 m apron in front, clear of the verge, where the renderer puts its engines. Never on lanes or pedestrian streets.
+- **Placer.** `pinnedSite()` gains a `fire` use (a flat hall of 2–4 bays). The building takeover the fire pin uses today stays as the fallback. The fire pin moves to the layout stage, so pin and town share the placer.
+- **Brings.** Higher odds of traffic lights at the nearest main junction (§7.5).
+
+### 5.6 Cemeteries
+
+- **How many.** By presence: villages whose churchyard is too small, and towns, plus a rate per homes. Size from the learnt m² per home, between 0.3 and 4 ha.
+- **Where.** Preferred at the old edge (§3.3) or the settlement's edge, on a road, next to park, wood or meadow, and never in works. Over 1 ha it gets a chapel at its gate (a small worship building), a car park, and trees round its edge. `treesOf()` already plants churchyards and extends to cemeteries.
+- **Picture.** Headstones lay down a mid tone in fine dots, darker than a park and lighter than houses. Tone gain comes from the calibrated cemetery material.
+- **Placer.** `openSite` with a range of sizes, largest first. `SITE_SIZE.cemetery` becomes a range.
+
+---
+
+## 6. Recreation
+
+### 6.1 Sports grounds: football pitches and running tracks
+
+- **How many.** By presence per settlement (villages from a few hundred homes in European styles, as the lab finds), and more per homes in towns. A town's largest ground gets a running track beside its pitch, or round it once the renderer can draw both on one site.
+- **Where.** At the settlement's edge, or in a large park, on open ground that a road reaches and clear of houses. It comes with a car park. The pin's sizes stay: 58 × 38 m, or 42 × 28 m where space is tight, and a 90 × 44 m track.
+- **Picture.** A pale green rectangle of about 3 : 2. The pitch takes the rectangle's direction (§3.7).
+
+### 6.2 Courts
+
+- **Tennis** comes as clubs of 2–6 courts side by side, at the edge of suburbs or in parks, with a car park. `addSite()` gains a row of courts.
+- **Basketball** goes in the parks of blocks and towers districts, on open ground between towers, and in school grounds.
+- The lab's `sport` tags give each style's mix. The single courts beside park paths stay, at the lab's rate in place of today's rolls.
+
+### 6.3 Swimming pools
+
+- **How many.** Presence by homes, and more in warm styles if the lab says so.
+- **Where.** In a park or beside the sports ground, with a lawn and a learner's pool. Or as a lido on a lake or river shore beside sand.
+- **Picture.** A pale rectangle in green. When colour counts, a pale blue one fits better.
+
+### 6.4 Playgrounds
+
+- **How many.** Covering the homes within a short walk.
+- **Where.**
+  - Parks, through today's `parkSites()` placer.
+  - Courtyards of perimeter blocks: `Block.court` of 1,000 m² or more. `treesOf()` keeps clear of the site.
+  - Open ground between towers.
+  - School grounds.
+  - Lots too awkward to build well.
+  
+  Playgrounds are small, so they are ranked by what real towns do and the tone gain hardly counts. They are placed only where `LOD` lets them show.
+
+### 6.5 Campsites
+
+- **How many.** Per length of shore and wood edge in open country, by style.
+- **Where.** On meadow within 300 m of a shore or beach, or along a wood edge, at least 200 m from built land, reached by a minor road or track, at least 1.5 km apart. The `verge` placer runs with open sites, as the pin does. This replaces the meadow-track roll (salt 14706).
+
+---
+
+## 7. Streets and shops
+
+### 7.1 Bus routes and stops
+
+- **Routes.** Lines along the busiest streets, which the betweenness ranking of §10.5 of the image-mode plan already finds: from the edge of the plan through each core and out again. Loops run into suburbs wherever many homes are more than 400 m from a line (a covering over routes, not points).
+- **Stops.**
+  - Along each line at the learnt spacing, on the far side of junctions.
+  - Pulled to within 80 m of a school, hospital, square, town hall, station or sports ground when one is near.
+  - In pairs on both verges, staggered by 20–40 m, kept 20 m from junctions and 15 m from crossings.
+  - Stops with the most homes within 300 m, and stops at anchors, get `shelter: true`. The others keep the renderer's three in four.
+  
+  This replaces the 24% roll at 150 m (salt 14705).
+- **Brings.** A crossing between the two stops of a pair (§7.5).
+
+### 7.2 Petrol stations
+
+- **How many.** By rate per homes and per kilometre of primary and secondary road, at least 800 m apart.
+- **Where.** On a primary or secondary road near the settlement's edge (the roads into town), or by a roundabout or main junction. They can stand in suburbs, works or meadow, wherever there is room for the forecourt (`WAY_SITES.fuel`). A village on a through road gets one above the presence threshold. This replaces the works-only roll (salt 14704).
+
+### 7.3 Car parks
+
+- **Where people drive to.** Each anchor brings a number of bays, learnt per kind: town hall or main square, station, hospital, school (a few), sports ground, pool, cemetery, campsite, beach, high street. The car park stands within 150 m of its anchor, off a street that isn't a lane or pedestrian street. The high street's car park goes at the edge of the old core, not inside it.
+- **Size.** `parkingSites()`' `place()` gains one to three aisles of 24 × 17 m, as the bays require.
+- **Works** keep a rate per area, from the lab instead of the 16% roll (salts 14750/14751).
+- **Picture.** A pale, flat patch with fine marks, close to a square's material.
+
+### 7.4 Shops
+
+A hierarchy, as real towns have it:
+
+- **The high street** per core, as `shoppingStreets()` makes it today.
+- **Local parades**: 3–8 shop fronts on a run of terraces or flats at a tertiary or busier junction, about one per 2,000 homes outside the core.
+- **Corner shops** at junctions in rows, in the styles where the lab finds them.
+- **Shops round squares.**
+- **Ground floors** along primary roads in blocks near the cores.
+
+The `frontage` placer (`pinShop()`) keeps a shop facing the viewer. When colour counts, warm built areas lean a little towards shop fronts, whose awnings add warm stripes.
+
+### 7.5 Roundabouts, traffic lights and crossings
+
+The learnt rates stay as they are. On top of them:
+
+- **Traffic lights.** Their odds rise at main junctions within 150 m of a fire station, hospital or secondary school, and along the high street.
+- **Crossings.** They come at school gates, between the two stops of a bus pair, at park gates where a path meets a street, along square frontages, and at the learnt spacing along the high street. Each keeps the existing rules: 45 m apart, clear of junctions, bridges and sheet gaps.
+- **Roundabouts.** Their odds rise where a main road enters a settlement and at junctions of five or more arms. A pale disc or ring of the learnt radius, projected and centred within 15 m of a junction, multiplies the odds by up to `1 + 9 · Likeness · cue`. The More roundabouts slider multiplies on top.
+
+Roundabouts change the street graph, so they stay inside `streets()`, which already reads the zones (settlement edges) and the target (cues). Lights and crossings that anchors draw are added afterwards by `controlsNear()` in `image-junctions.ts`, which appends to `Town.controls` under the same rules.
+
+---
+
+## 8. Monuments and keeps
+
+### 8.1 Fountains and statues
+
+- **Squares** keep the renderer's own monument.
+- **New pocket squares with a monument**, through the `inSquare` placer:
+  - at the head of a straight street of 200 m or more that ends in a T, closing the view;
+  - at the fork of a Y in old town;
+  - in front of a town hall or church with no square.
+- **A fountain where three or more paths cross** in a park of a hectare or more.
+- **A monument on a large roundabout island**, in the styles where the lab finds them there. This needs the renderer to draw a monument on the island instead of its tree. The fountains entry claims the strokes.
+- **A memorial beside the village church**, where the style has the habit.
+- **Picture.** A small dark spot in a pale area, of the monument's size.
+- **Data.** `squareMonuments[].pin` becomes optional, so a monument the town placed carries no pin id.
+
+### 8.2 Castle keeps
+
+- **How many.** Presence per area, by style, from the lab (`historic=castle` per km² of each style's places). Only where the town has old fabric, at most one per 3 km.
+- **Where.** The courtyard keep stays. A keep can also stand on a site of its own at the edge of the old town facing open land, by water or on a park's edge, with the pin's placer (`ownSite('castle')`).
+- **Picture.** A compact dark mass of the keep's size near the old town.
+
+---
+
+## 9. Ground
+
+### 9.1 Orchards and vineyards
+
+- **How many.** Each style's share of farmland from the lab's land cover, in place of the fixed 12% and 11% roll in `patchwork()`. A style whose places have no vineyards gets none.
+- **Where.**
+  - Orchards ring villages: parcels within about 300 m of a suburb or rows edge are likelier.
+  - Vineyards come in runs: a parcel beside a vineyard is likelier to be one, and strips share their crop more often than not.
+- **Picture.**
+  - Rows: high `coherence` with ridges at the vineyard's row spacing on paper make a vineyard, with its rows along `dir`.
+  - A dotted mid tone makes an orchard.
+  - Tone gain uses the orchard and vineyard materials, calibrated as covers.
+  - Crop pins win, as now.
+
+### 9.2 Marsh and scrub
+
+- **Marsh** widens at the ends of lakes, on the inside of river bends and along streams through meadow (`Town.streams`). It stays narrow on sea coasts. Where the picture is bluish green or mottled near water, the margin widens.
+- **Scrub** also grows round rock and quarries, along railway lines through meadow, and on rough ground between fields and woods. It grows more in dry styles, by the lab's shares. A mottled, mid-dark green in meadow asks for it.
+
+### 9.3 Rock and quarries
+
+Outcrops and quarries come at each style's learnt rate: more in the Alpine and Nordic styles. The fixed pit roll and 120 m outcrop grid in `rockSites()` give way to those rates. A grey, low-chroma, strongly textured patch in meadow asks for an outcrop there.
+
+### 9.4 Allotments, and what zoning already does
+
+Parks, woods, water, squares, fields, meadow, sand and allotments are zoned from the picture, with neighbour costs learnt from real towns. The planner leaves them alone. One later step, once the lab has their context: small allotment sites, under zoning's 0.5 ha minimum, along railway lines and rivers in rows and blocks districts, where zoning left a sliver of meadow or park.
+
+---
+
+## 10. Settings, interface and catalogue
+
+- **Amenities** (`imageAmenities`, 0–2, default 1) sits in the Pins section, above the pins, since it sets what the town adds beside them. Its hint reads *How many schools, shops, pitches and other facilities the town provides on its own. 100% is as real towns of the style have them.* It goes in `Settings`, `DEFAULT_SETTINGS`, `NumberKey` and `FORMAT`, and in `LAYOUT_KEYS` and `BUILD_KEYS` so masks can set it. A mask at 0 keeps an area clear of the town's own facilities.
+- **What the town placed.** The worker returns the town's own sites with `done`, as kinds and positions in fractions of the picture (`toImage()` on `cam.sx/sy`). The pin panel lists them by kind. A switch shows them on the preview as faint markers, in the palette DESIGN.md allows. Selecting one offers **Pin it**, which adds a pin of that kind on the spot, so the site stays wherever it is put even when other settings change.
+- **Catalogue.** Each entry's `how` line says how image mode chooses its sites. The counts the catalogue dialog shows already include them.
+- **Not built here:** a pin that bans a kind from an area. A mask with Amenities at 0 does most of that. §14 asks.
+
+---
+
+## 11. Changes to existing code
+
+| File | Change |
+| --- | --- |
+| `src/image-siting.ts` (new) | Homes, settlements, budgets, candidates, `prefer()`, the greedy choice, `Supply` |
+| `src/image-cues.ts` (new) | `fit()`: tone gain, outline fit, signatures, cue points |
+| `src/image-amenity-data.ts` (new, generated) | Learnt rates, presence curves, catchments, spacings, context tables, sizes |
+| `lab/amenities.ts`, `lab/amenities.mjs`, `lab/amenity-places.ts` (new) | The amenity lab (§4); `npm run amenities` in `package.json` |
+| `lab/calibrate.ts`, `src/image-tone.ts` | `--sites`: swatches of each site kind; a `SITE_MATERIALS` table beside `MATERIALS` |
+| `lab/likeness.ts` | An amenity report: per kind, the town's and the pins' counts, the rate against the learnt one, mean `fit` |
+| `src/image-amenities.ts` | Placers take a point, a reach and an optional pin id; hospitals leave `civicSites()`; the rolls of §2 give way to the planner |
+| `src/image-buildings.ts` | `landmarks()` keeps pinned placement; the town's own rules move to the planner; `pinnedSite()` gains `fire` and a cemetery chapel; courtyard schools |
+| `src/image-junctions.ts`, `src/image-streets.ts` | Odds from settlement edges and cues; `controlsNear()` for crossings and lights after the anchors |
+| `src/image-ground.ts`, `src/image-rock.ts` | Crops and covers from style, setting and picture |
+| `src/image.ts` | The sites sub-stage and its key; the order of §3.12; the town's sites in `Scene`; outcomes by id |
+| `src/image-pins.ts` | The fire pin moves to the layout stage |
+| `src/tiles.ts` | `squareMonuments[].pin` optional |
+| `src/sites.ts` | A monument on a roundabout island |
+| `src/settings.ts`, `src/app/model.ts`, `src/components/sections.tsx`, `src/image-masks.ts` | The Amenities setting |
+| `src/worker.ts`, `src/app/renderer.ts`, `src/components/pin-panel.tsx`, `src/components/pin-layer.tsx` | The town's sites in `done`; listing, markers and Pin it |
+| `src/catalogue.ts` | `how` lines |
+| Docs | Notes in this plan per milestone; image-mode.md's notes on pins; testing.md (the amenity lab); README's "What it draws"; ui.md (Amenities, markers); AGENTS.md's map of the code (the new modules and `npm run amenities`) |
+
+---
+
+## 12. Testing
+
+- **Unit** (`test/unit/image-siting.test.ts`, `image-cues.test.ts`):
+  - homes and settlements on small synthetic zone grids;
+  - open settlements take the rank of their densest fabric;
+  - the greedy choice covers what it should and respects budgets, spacings and pins as supply;
+  - it is deterministic, and ties break by position;
+  - `prefer()` from a small hand table;
+  - `fit()` scores a pale rectangle highest at its own position and direction;
+  - signatures reject the wrong sign.
+- **Drawing** (`test/render/image-auto-sites.test.ts`, on the code-made pictures):
+  - every settlement over a rank's threshold has that rank's kinds;
+  - per-kind counts lie within a band round the learnt expectation;
+  - every site passes `plausibility()`;
+  - a pinned school leaves no other school of the town's own within its catchment;
+  - moving a pin in one corner leaves every site of the town's own more than three catchments away unchanged;
+  - Amenities 0 leaves only pinned sites, and a mask at 0 clears its area;
+  - a pin placed on a site the town chose (Pin it) reproduces that site.
+- **A new picture** in `test/support/pictures.ts`, playing fields: pale rectangles and a pale ring on green beside a mid-grey town. At Likeness 0.6 its rectangles get pitches lying along them and the ring gets a track or roundabout. At Likeness 0 they don't.
+- **Goldens.** Map goldens stay byte-identical: the planner runs only in image mode. Image goldens change at each milestone from S4. Read the diff, look at `test/out/*.svg`, and accept only when every change is meant. The likeness floors stay, and the calibration guard (§7.3 of the image-mode plan) must still pass. Where site materials shift the ink, rerun `npm run calibrate`.
+- **Likeness lab.** For each milestone, compare named runs before and after (`--name`, `--compare`):
+  - mean likeness must not fall by more than the layout's noise (about 0.3), and *follows* must not fall;
+  - the amenity report's rates should sit near the learnt ones;
+  - look at the close-ups: whether a school belongs where it stands can only be judged by eye.
+- **Time.** The planner may add at most 150 ms to the structure at A3 1:2500 (about 1 s today). The lab reports it as its own step.
+
+---
+
+## 13. Milestones
+
+Each milestone works end to end, with tests, and leaves map mode untouched. Sizes are relative.
+
+**S0 Plumbing (M).**
+- One placer per kind (§3.9). The pin code is refactored, with pins byte-identical.
+- `Supply`, and pin outcomes by id.
+- The sites sub-stage cache.
+- `imageAmenities`, with today's rolls scaled by it, so the default is identical.
+- The town's sites in `Scene`.
+- The lab's amenity report.
+
+*Done when* every golden is unchanged and the lab lists each kind's count, the town's and the pins'.
+
+**S1 Homes and settlements (S).** §3.2–3.3, with a homes overlay in the likeness lab's zone view. *Done when* the test pictures' settlements and ranks look right by eye.
+
+**S2 The amenity lab (M).** §4. *Done when* `--eval` beats the hand priors for most kinds and the tables are written.
+
+**S3 The picture (M).** §3.7: site materials in `npm run calibrate`, tone gain, outline fit, signatures, cue points, and the playing-fields picture. *Done when* that picture's rectangles get pitches along them at Likeness 0.6, and cue detection costs under 40 ms at A3.
+
+**S4 Civic buildings (L).** §5, with the greedy choice of §3.8 and the order of §3.12. *Done when* every settlement has the civic buildings its rank calls for, hospitals are rare, fire stations cover the town by street, and the lab's mean likeness holds.
+
+**S5 Recreation (M).** §6. *Done when* villages have their pitch, towns their pool and clubs, courtyards their playgrounds, and campsites stand by water.
+
+**S6 Streets and shops (M).** §7. *Done when* bus stops come in pairs along routes at the learnt spacing, car parks stand by what people drive to, and crossings mark school gates.
+
+**S7 Monuments and keeps (S).** §8, with the renderer's island monument. *Done when* long straight streets end at monuments and castle keeps appear only in styles that have them.
+
+**S8 Ground (M).** §9. *Done when* the styles' crop shares match the lab's and the playing-fields picture's rows become vineyards.
+
+**S9 Interface and docs (M).** §10: the slider's control, the list, markers and Pin it; catalogue wording; the docs of §11; `npm run doctor`. *Done when* it has been checked in the browser on the lab's real pictures at 1:1000–1:8000, on one sheet and on several.
+
+---
+
+## 14. Decisions for you
+
+The plan assumes the recommendation in each case.
+
+1. **How many by default.** *Recommended:* real towns' rates at 100%. The alternative is a sparser default, closer to today's look. That is simpler to accept in goldens, but it leaves most kinds to pins, which is what this plan sets out to change.
+2. **Fewer of some things.** Real rates mean far fewer hospitals (today a quarter of large apartment blocks) and bus stops twice as far apart. *Recommended:* yes; the slider gives them back.
+3. **Rates over the whole town, or what shows.** *Recommended:* rates over the plan, with a bonus for sites that show and fractional presence by seed (§3.4). The alternative guarantees at least one of every civic kind on every sheet. That makes busy drawings, and towns no one would believe at 1:1000.
+4. **How far the picture may push.** *Recommended:* cues only rank sites the budgets and hard rules already allow, weighted by Likeness, and can at most double a kind's count. The alternative lets a picture of ten white rectangles make ten pitches. That is closer to the picture but a strange town.
+5. **The town's sites on the preview, and Pin it.** *Recommended:* yes, in S9.
+6. **One slider or several.** *Recommended:* one Amenities slider, which masks can set. The alternative is a slider per group (civic, recreation, streets, ground), which is more control but more panel.
+7. **A pin that bans a kind from an area.** *Recommended:* not yet. A mask with Amenities at 0 covers most cases. Add it if you find you need it.
+8. **Overpass in the lab.** *Recommended:* yes, one cached query per place, dev only, as the junction lab does. Nothing changes at run time.
+
+---
+
+## 15. Risks
+
+| Risk | What we do about it |
+| --- | --- |
+| Clutter: every kind everywhere | Budgets from real towns, learnt spacings, the LOD rules, and the slider. Close-ups judged by eye at every milestone. |
+| Likeness falls | The picture's fit is part of every choice. The lab compares each milestone, and the goldens keep their floors. |
+| OpenStreetMap under-maps some kinds | Their rates are floors and the lab flags thin places. The slider raises them. |
+| Real rates leave fine-scale drawings bare | Open settlements take the rank of their fabric, fractional presence gives a chance of each kind, and sites that show score higher. |
+| A pin edit reshuffles the town | Values are local (§3.10), and a test holds it. |
+| Layout gets slower | A 150 ms budget, lazy greedy, summed-area tables, and the sites sub-stage so streets aren't redone. |
+| Cues find nonsense (eyes in a portrait become pools) | Cues must match size, aspect and sign; they only rank allowed sites; Likeness weights them; and they can at most double a kind's count. |
+| Pins and the town's own sites drift apart | One placer per kind, and a test that pinning a site the town chose reproduces it. |
+| The homes index is wrong | It is used the same way in the lab and in drawings, so its scale cancels out. `--homes` checks its shape against real footprints. |
+
+---
+
+## 16. References
+
+- W. Christaller, *Die zentralen Orte in Süddeutschland*, Gustav Fischer, Jena, 1933: central places, and which services a settlement of each rank has (§3.3, §7.4).
+- C. Perry, *The Neighborhood Unit*, in *Regional Survey of New York and Its Environs*, vol. 7, 1929: a neighbourhood sized to the walk to its school (§5.1).
+- S. L. Hakimi, *Optimum Locations of Switching Centers and the Absolute Centers and Medians of a Graph*, Operations Research 12(3), 1964: facility location on a network (§5.5).
+- R. Church and C. ReVelle, *The Maximal Covering Location Problem*, Papers of the Regional Science Association 32, 1974: placing a budget of sites to cover the most demand (§3.8).
+- M. Minoux, *Accelerated Greedy Algorithms for Maximizing Submodular Set Functions*, in *Optimization Techniques*, LNCS 7, 1978: the lazy greedy (§3.8).
+- T. Lindeberg, *Feature Detection with Automatic Scale Selection*, International Journal of Computer Vision 30(2), 1998: blob detection in scale space (§3.7).

@@ -134,7 +134,7 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
       // Keep the working yard clear of the surrounding garden or field texture.
       paper.fillMask(G.land, rings, 0);
       paper.fillMask(G.farms, rings, 0);
-    } else if (a.cls === 'cemetery' && shows(B.cam, LOD.cemetery, a.sitePin ? 3.6 : LOD.cemetery.m)) {
+    } else if (a.cls === 'cemetery' && shows(B.cam, LOD.cemetery, a.sitePin || a.reserved ? 3.6 : LOD.cemetery.m)) {
       paper.fillMask(G.land, rings, CEMETERY);
       G.cemeteries.push({ shape: a.shape, rect });
     } else if ((a.cls === 'pitch' || a.cls === 'track') && shows(B.cam, LOD.pitch, rect.L)) {

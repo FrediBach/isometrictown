@@ -15,6 +15,7 @@
  *   npm run likeness -- --density 0.7 --hatching 1 --contours 0.5 --floorplans 1
  *   npm run likeness -- --neighbours 1                 zone borders as in real towns
  *   npm run likeness -- --roundabouts 1                more roundabouts than real towns build
+ *   npm run likeness -- --amenities 0                  only what pins ask for (1 as real towns, 2 eight times as many)
  *   npm run likeness -- --preserve-space --highlight 0.9
  *   npm run likeness -- --pens archive                 another palette
  *   npm run likeness -- --sheet a4                     another sheet (A3 by default)
@@ -57,6 +58,7 @@ const options = {
   streetSpacing: numberOption('street-spacing'),
   neighbours: numberOption('neighbours'),
   roundabouts: numberOption('roundabouts'),
+  amenities: numberOption('amenities'),
   preserveSpace: flag('preserve-space'),
   highlight: numberOption('highlight'),
   pens: opt('pens', undefined),
@@ -117,6 +119,7 @@ for (const picture of pictures) {
       const r = lab.runCase(picture, scale, options);
       const file = `${picture}-${scale}`;
       writeFileSync(path.join(outDir, `${file}.svg`), r.svg);
+      writeFileSync(path.join(outDir, `${file}-sites.json`), JSON.stringify(r.sitesAt));
       if (png) {
         writeFileSync(path.join(outDir, `${file}-look.png`), encodePng(r.look));
         writeFileSync(path.join(outDir, `${file}-squint.png`), encodePng(r.squint));
@@ -133,8 +136,10 @@ for (const picture of pictures) {
       console.log(`${''.padEnd(22)} borders as real towns ${r.realism.toFixed(3)}; zones ${Object.entries(r.shares).sort((a, b) => b[1] - a[1]).filter(([, v]) => v >= 0.01).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ')}`);
       const features = Object.entries(r.features).map(([label, v]) => `${label} ${pct(v)}`);
       if (features.length) console.log(`${''.padEnd(22)} ${features.join(', ')}`);
+      const sites = Object.entries(r.sites).sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k} ${n}`);
+      console.log(`${''.padEnd(22)} ${r.settlements.slice(0, 4).join(', ') || 'no settlements'}; ${sites.join(', ') || 'no amenities'}`);
       const { marks, ...stats } = r.stats;
-      report.cases.push({ picture, scale, file, rect: r.rect, likeness: l, ms, features: r.features, shares: r.shares, realism: r.realism, streets: r.streets, violations: r.violations, blocks: r.blocks, lots: r.lots, implausible: r.implausible, corr: r.corr, guard: r.guard, counts: r.counts, tone: stats.tone, solid: stats.solid, waste: stats.total.waste, minutes: stats.total.seconds / 60 });
+      report.cases.push({ picture, scale, file, rect: r.rect, likeness: l, ms, features: r.features, sites: r.sites, settlements: r.settlements, shares: r.shares, realism: r.realism, streets: r.streets, violations: r.violations, blocks: r.blocks, lots: r.lots, implausible: r.implausible, corr: r.corr, guard: r.guard, counts: r.counts, tone: stats.tone, solid: stats.solid, waste: stats.total.waste, minutes: stats.total.seconds / 60 });
     } catch (e) {
       console.log(`${label} failed: ${e instanceof Error ? e.stack : e}`);
       report.cases.push({ picture, scale, error: String(e) });
