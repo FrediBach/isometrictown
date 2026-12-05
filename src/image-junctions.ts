@@ -55,19 +55,35 @@ const MORE_FLOOR = 0.002;
  * times at 2, so the
  * junctions real towns most often make roundabouts stay the likeliest. It starts from a chance of
  * at least 0.2%, so quiet junctions that real towns never make roundabouts can become one too.
+ * `odds` multiplies the odds of a roundabout further, where the junction's place asks for one
+ * (`roundaboutOdds()`).
  */
-export function controlOf(arms: string[], label: Label | undefined, style: string, pick: number, more = 0): 'roundabout' | 'signals' | 'none' {
+export function controlOf(arms: string[], label: Label | undefined, style: string, pick: number, more = 0, odds = 1): 'roundabout' | 'signals' | 'none' {
   const h = habits(style);
   const r = arms.map(rankOf).sort((a, b) => b - a);
   const key = `${r[0]}${r[1]}${Math.min(arms.length, 4)}`;
   const zone = zoneOf(label);
   const learnt = h.roundabout[zone]?.[key] ?? h.roundabout.other?.[key] ?? 0;
   const boost = Math.max(0, Math.min(2, more));
-  const f = MORE_ROUNDABOUTS ** boost;
+  const f = MORE_ROUNDABOUTS ** boost * Math.max(0, odds);
   const base = boost > 0 ? Math.max(learnt, MORE_FLOOR) : learnt;
   const round = base >= 1 ? 1 : (base * f) / (1 - base + base * f);
   const lit = (h.signals[zone]?.[key] ?? h.signals.other?.[key] ?? 0) * (1 - round);
   return pick < round ? 'roundabout' : pick < round + lit ? 'signals' : 'none';
+}
+
+/** How much likelier a roundabout is where a main road comes into a settlement, and at a junction of five or more arms; and at most, where the picture plainly shows one at full Likeness. Hand estimates (§7.5 of docs/plans/image-auto-placement.md). */
+const ENTRY_ODDS = 3;
+const MANY_ARMS_ODDS = 3;
+const CUE_ODDS = 9;
+
+/**
+ * How much a junction's place multiplies its odds of being a roundabout: where a main road comes
+ * into a settlement (`entry`), where five or more streets meet, and by up to `1 + 9 · Likeness ·
+ * cue` where the picture shows a pale disc or ring there (`discCue()`).
+ */
+export function roundaboutOdds(arms: readonly string[], entry: boolean, likeness: number, cue: number): number {
+  return (entry ? ENTRY_ODDS : 1) * (arms.length >= 5 ? MANY_ARMS_ODDS : 1) * (1 + CUE_ODDS * Math.max(0, Math.min(1, likeness)) * cue);
 }
 
 /** A roundabout's centre-line radius for its busiest arm, m: the learnt spread of real ones, `pick` choosing. */
@@ -278,13 +294,14 @@ const NEED_END = 12;
 
 /**
  * Crossings where people come and go (§7.5 of docs/plans/image-auto-placement.md): at a school's
- * gate, beside a bus stop. Each is put on the nearest street within reach, clear of its ends, where
- * no crossing is near already, and added to the crossings the street plan has.
+ * gate, beside a bus stop, at a park gate. Each is put on the nearest street within reach (30 m,
+ * or a want's own), clear of its ends, where no crossing is near already, and added to the
+ * crossings the street plan has.
  */
-export function crossingsAt(ways: readonly Way[], crossings: Controls['crossings'], wants: readonly (readonly [number, number])[], onSheet: (x: number, y: number) => boolean = () => true): Controls['crossings'] {
+export function crossingsAt(ways: readonly Way[], crossings: Controls['crossings'], wants: readonly (readonly [number, number, number?])[], onSheet: (x: number, y: number) => boolean = () => true): Controls['crossings'] {
   const out = [...crossings];
-  for (const [px, py] of wants) {
-    let best: [number, number] | undefined, bd = NEED_REACH;
+  for (const [px, py, reach] of wants) {
+    let best: [number, number] | undefined, bd = reach ?? NEED_REACH;
     for (const w of ways) {
       if (w.kind !== 'road' || w.bridge || w.cls === 'service' || w.sub === 'pedestrian') continue;
       const p = w.pts;

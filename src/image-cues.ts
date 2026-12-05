@@ -61,6 +61,8 @@ export const fitOf = ({ gain, look, outline }: Measure) => (look ? gain + look *
 export const PLAIN = 0.5;
 /** How strongly a playing field the picture plainly shows leans its ground to park before zoning, ΔE at full Likeness and look: a little more than a pin's soft edge. */
 const FIELD_PULL = 0.25;
+/** How far out the ground round a roundabout is read, as a share of its radius. */
+const DISC_AROUND = 1.8;
 /** How far out a field must end all round, as a share of its half diagonal; in how many directions it is looked for; and in what share of them it must end. */
 const CLOSED_AT = 1.6;
 const CLOSED_WAYS = 16;
@@ -437,4 +439,39 @@ export function fieldHints(target: Target, cam: Cam, scale: number, tilt: number
     const sr = Math.sqrt(Math.abs(ringArea(ring))) * fit.mm / 2;
     return { sx: cam.sx(x, y), sy: cam.sy(x, y, 0), sr, sf: sr, x, y, label: 'park', pull: FIELD_PULL * fit.weight(x, y) * look, ring };
   });
+}
+
+/**
+ * How plainly the picture shows a roundabout of radius `r` m round a ground point, 0–1: a disc pale
+ * all round against the ground round it, or a ring pale all round a darker island. The ground round
+ * it is read in twelve directions and the middle one taken, so the pale streets running in don't count.
+ */
+export function discCue(target: Target, cam: Pick<Camera, 'sx' | 'sy'>, x: number, y: number, r: number): number {
+  const tone = (dx: number, dy: number) => {
+    const t = target;
+    const sx = cam.sx(x + dx, y + dy), sy = cam.sy(x + dx, y + dy, 0);
+    const i = Math.floor((sx - t.x0) / t.cell), j = Math.floor((sy - t.y0) / t.cell);
+    return i < 0 || j < 0 || i >= t.W || j >= t.H || t.weight[j * t.W + i] < 0.5 ? null : t.tone[j * t.W + i];
+  };
+  // The palest a circle is all round, but for one stray sample: a pale street through it isn't pale all round.
+  const allRound = (d: number, n: number) => {
+    const ts: number[] = [];
+    for (let a = 0; a < n; a++) {
+      const t = tone(d * Math.cos((2 * Math.PI * a) / n), d * Math.sin((2 * Math.PI * a) / n));
+      if (t !== null) ts.push(t);
+    }
+    return ts.length >= n - 1 ? ts.sort((a, b) => a - b)[1] : null;
+  };
+  const middle = tone(0, 0), disc = allRound(0.65 * r, 8), ring = allRound(0.9 * r, 12);
+  const around: number[] = [];
+  for (let a = 0; a < 12; a++) {
+    const t = tone(DISC_AROUND * r * Math.cos((Math.PI * a) / 6), DISC_AROUND * r * Math.sin((Math.PI * a) / 6));
+    if (t !== null) around.push(t);
+  }
+  if (middle === null || disc === null || ring === null || around.length < 8) return 0;
+  around.sort((a, b) => a - b);
+  const outside = (around[(around.length - 1) >> 1] + around[around.length >> 1]) / 2;
+  const pale = Math.min(middle, disc) - outside;
+  const loop = Math.min(ring - middle, ring - outside);
+  return Math.max(0, Math.min(1, Math.max(pale, loop) / LOOK_FULL));
 }

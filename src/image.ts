@@ -305,7 +305,7 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   const fit = new SiteFit(target, cam, s.zones, set.scale, set.tilt, likeness);
   const context: BuildContext = {
     cam, target, z: s.zones, set, style, box, vary: s.vary, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
-    parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, amenity, fit,
+    parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, amenity, fit, graph: s.graph,
   };
   const monuments = landmarks(blocks, context, town);
   // Car parks beside the places people drive to, now that they stand.
@@ -374,12 +374,20 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   // Trees round churchyards and cemeteries, pinned or the town's own, before the sites set aside for them count as built on.
   const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved || a.sitePin)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites)];
-  // Crossings at school gates and bus stops, and lights near fire stations and hospitals, on a copy of the street plan's.
+  // Crossings at school gates, bus stops and park gates, and lights near fire stations and hospitals, on a copy of the street plan's.
   if (town.controls) {
     const amount = ctx.amenity ?? (() => 1);
     const wanted = (x: number, y: number) => !leftOut(ctx.vary(x, y, 14221), amount(x, y));
-    const wants = [...town.tagged.filter((t) => t.building === 'school').map((t): [number, number] => [t.x, t.y]),
-      ...town.pois.filter((p) => p.cls === 'bus').map((p): [number, number] => [p.x, p.y])].filter(([x, y]) => wanted(x, y));
+    // Park gates: where a path through a park ends, if a street passes there (`crossingsAt()` looks for one).
+    const gates: [number, number, number][] = [];
+    for (const w of town.ways) {
+      if (w.kind !== 'path' || w.cls !== 'footway' || w.pts.length < 4) continue;
+      const n = w.pts.length;
+      if (Math.hypot(w.pts[0] - w.pts[n - 2], w.pts[1] - w.pts[n - 1]) < 1) continue;
+      gates.push([w.pts[0], w.pts[1], GATE_REACH], [w.pts[n - 2], w.pts[n - 1], GATE_REACH]);
+    }
+    const wants: [number, number, number?][] = [...town.tagged.filter((t) => t.building === 'school').map((t): [number, number] => [t.x, t.y]),
+      ...town.pois.filter((p) => p.cls === 'bus').map((p): [number, number] => [p.x, p.y]), ...gates].filter(([x, y]) => wanted(x, y));
     const places = town.pois.filter((p) => p.cls === 'fire_station' || p.cls === 'hospital').map((p): [number, number] => [p.x, p.y]).filter(([x, y]) => wanted(x, y));
     town.controls = {
       ...town.controls,
@@ -402,6 +410,9 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   imageHeights(town, target, cam, set, ctx, set.imageRelief > 0 ? masks : undefined);
   return { town, blocks, prediction, pinsMade };
 }
+
+/** How far a park path's end may be from a street for a crossing at its gate, m. */
+const GATE_REACH = 12;
 
 /** A town laid out and built in one go, untuned unless asked: for calibration and tests. */
 export function imageTown(zones: Zones, target: Target, set: Settings, cam: Camera, frame: Frame, box: [number, number, number, number], style: Style, note: (text: string) => void = () => {}, tuned = false): { town: Town; streets: Graph; blocks: Block[] } {

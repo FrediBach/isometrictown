@@ -250,7 +250,7 @@ export const SITE_SIZE = {
 type SiteKind = keyof typeof SITE_SIZE;
 type Site = { x: number; y: number; ux: number; uy: number };
 type Verge = Site & { way: Way; mx: number; my: number; side: number; distance: number };
-type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam' | 'style' | 'target' | 'fit'>> & {
+type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam' | 'style' | 'target' | 'fit' | 'graph' | 'plazas'>> & {
   set: Pick<BuildContext['set'], 'likeness'> & Partial<Pick<BuildContext['set'], 'scale' | 'heightScale'>>;
 };
 
@@ -993,47 +993,160 @@ function openSites(pin: { x: number; y: number }, reach: number, step = 12): Sit
   return sites;
 }
 
-/** Concentrate the available shops on a well-fronted street within walking distance of each centre. */
-function shoppingStreets(town: Town, ground: BuildContext['ground'], vary: BuildContext['vary'], cores: BuildContext['cores'], likeness: number, amenity: Amount): void {
+/** How far a core's shops reach, m: its terraces and flats within it share the core's budget of shops. */
+const CORE_SHOPS = 240;
+/** The share of a core's terraces and flats with a shop, and of those along the main roads beyond. */
+const SHOP_SHARE = 0.1;
+/** Homes a local parade of shops serves, how far its customers walk to it, m, the fewest homes worth one, and the least distance between two. Hand estimates (§7.4 of docs/plans/image-auto-placement.md). */
+const PARADE_HOMES = 2000;
+const PARADE_REACH = 600;
+const PARADE_LEAST = 300;
+const PARADE_SPACING = 400;
+/** A parade's shop fronts, fewest and most, and how far from its junction they stand, m. */
+const PARADE_FRONTS: readonly [number, number] = [3, 8];
+const PARADE_AROUND = 70;
+/** The share of junctions among terraces with a corner shop, by style, how far from its junction one stands, m, and the least distance from another shop. */
+const CORNER_SHARE: Record<string, number> = { british: 0.3, dutch: 0.2, french: 0.2, mediterranean: 0.2, central: 0.15, eastern: 0.15, american: 0.15, alpine: 0.1, nordic: 0.1 };
+const CORNER_AROUND = 18;
+const CORNER_SPACING = 200;
+
+/**
+ * The town's shops, as real towns have them (§7.4 of docs/plans/image-auto-placement.md): a tenth
+ * of the terraces and flats round each core, most on its high street, then round its squares and
+ * along its main roads; a tenth of those along the main roads beyond; local parades of a few shops
+ * at the junctions of main streets elsewhere,
+ * enough to bring one within a walk of most homes; and corner shops at junctions among terraces,
+ * more in the styles that have them. Where the town provides less, fewer plots take a shop at all.
+ */
+function townShops(town: Town, ctx: AmenityContext): void {
+  const { ground, vary, cores, set, homes: h, graph, cam, z } = ctx;
+  const amount = ctx.amenity ?? one;
+  const likeness = set.likeness;
+  type Plot = { x: number; y: number; way: Way; core: number; access: number; priority: number; terrace: boolean; shop?: boolean };
+  const centre: Plot[] = [], elsewhere: Plot[] = [], along: Plot[] = [];
   const streets = cores.map(() => new Map<Way, number>());
-  const plots = [];
   let budget = 0;
   for (const { building, x, y } of town.tagged) {
     if (building !== 'terrace' && building !== 'apartments') continue;
     const way = ground.frontage(x, y, 14);
     if (!way) continue;
     const roll = vary(x, y, 14702);
-    const f = amenity(x, y);
-    if (roll < 0.10 * f) budget++;
-    // Where the town provides less, fewer plots may take a shop at all.
-    if (leftOut(vary(x, y, 14212), f)) continue;
-    let core = -1, distance = 240;
+    const f = amount(x, y);
+    let core = -1, distance = CORE_SHOPS;
     for (let k = 0; k < cores.length; k++) {
       const d = Math.hypot(x - cores[k][0], y - cores[k][1]);
       if (d < distance) { core = k; distance = d; }
     }
-    const access = 1 - distance / 240;
+    if (core >= 0 && roll < SHOP_SHARE * f) budget++;
+    // Where the town provides less, fewer plots may take a shop at all.
+    if (leftOut(vary(x, y, 14212), f)) continue;
+    const access = 1 - distance / CORE_SHOPS;
     if (core >= 0 && way.kind === 'road' && !way.bridge && way.cls !== 'service') {
       const rank = way.cls === 'minor' ? 1 : 1.5;
       streets[core].set(way, (streets[core].get(way) ?? 0) + access * rank);
     }
-    plots.push({ x, y, way, core, access, priority: roll });
+    const plot: Plot = { x, y, way, core, access, priority: roll, terrace: building === 'terrace' };
+    (core >= 0 ? centre : elsewhere).push(plot);
+    // Beyond the cores, the main roads have shops along them too.
+    if (core < 0 && way.kind === 'road' && !way.bridge && ROUTE.has(way.cls) && roll < SHOP_SHARE * f) along.push(plot);
   }
+  const shop = (p: Plot) => {
+    p.shop = true;
+    town.pois.push({ x: p.x, y: p.y, cls: 'shop', sub: 'shop' });
+  };
+
+  // Each core's shops: its high street first, then round its squares and along its main roads.
   const highStreets = streets.map(fronts => {
     let best: Way | undefined, score = 3;
     for (const [way, support] of fronts) if (support > score) { best = way; score = support; }
     return best;
   });
-  for (const p of plots) {
-    if (p.way === highStreets[p.core]) p.priority /= 1 + 16 * (1 - likeness) * p.access;
+  const squares = ctx.plazas ?? [];
+  const onSquare = (x: number, y: number) => squares.some(q => nearRing(q[0].pts, x, y, 25));
+  for (const p of centre) {
+    const pull = p.way === highStreets[p.core] ? 16 : onSquare(p.x, p.y) || (p.way.kind === 'road' && ROUTE.has(p.way.cls)) ? 6 : 0;
+    p.priority /= 1 + pull * (1 - likeness) * p.access;
   }
-  plots.sort((a, b) => a.priority - b.priority);
-  for (const { x, y } of plots.slice(0, budget)) town.pois.push({ x, y, cls: 'shop', sub: 'shop' });
+  centre.sort((a, b) => a.priority - b.priority);
+  for (const p of centre.slice(0, budget)) shop(p);
+  for (const p of along) shop(p);
+  if (!h || !graph) return;
+
+  // The junctions of the street plan, with how many arms each has and how many of them are main streets.
+  const junctions: { x: number; y: number; arms: number; main: number }[] = [];
+  {
+    const arms = new Map<number, { arms: number; main: number }>();
+    for (const e of graph.edges) for (const v of [e.a, e.b]) {
+      const a = arms.get(v) ?? { arms: 0, main: 0 };
+      a.arms++;
+      if (ROUTE.has(e.cls)) a.main++;
+      arms.set(v, a);
+    }
+    for (const [v, a] of arms) if (a.arms >= 3) junctions.push({ x: graph.nodes[2 * v], y: graph.nodes[2 * v + 1], ...a });
+  }
+  const shows = (x: number, y: number) => !cam || cam.panelAtGround(x, y) >= 0;
+  const inCore = (x: number, y: number) => cores.some(([cx, cy]) => Math.hypot(cx - x, cy - y) < CORE_SHOPS);
+
+  // Local parades at the junctions of main streets beyond the cores, within a walk of most homes.
+  const cover = new Coverage(h, true);
+  for (const [cx, cy] of cores) cover.serve(cx, cy, PARADE_REACH, 2 * PARADE_HOMES);
+  const parades: [number, number][] = [];
+  const spots = junctions.filter(j => j.main >= 1 && shows(j.x, j.y) && !inCore(j.x, j.y)).map(j => ({
+    ...j,
+    // Its shops on the plots nearest the junction, those on the main streets first.
+    plots: elsewhere.filter(p => Math.hypot(p.x - j.x, p.y - j.y) < PARADE_AROUND)
+      .sort((a, b) => Math.hypot(a.x - j.x, a.y - j.y) + (ROUTE.has(a.way.cls) ? 0 : 30) - Math.hypot(b.x - j.x, b.y - j.y) - (ROUTE.has(b.way.cls) ? 0 : 30)),
+  })).filter(j => j.plots.length >= PARADE_FRONTS[0]);
+  choose(spots, ({ x, y }) => {
+    const f = amount(x, y);
+    if (f <= 0 || parades.some(([a, b]) => Math.hypot(a - x, b - y) < apart(PARADE_SPACING, f))) return -1;
+    const gain = cover.gain(x, y, apart(PARADE_REACH, f), PARADE_HOMES / f);
+    return gain >= PARADE_LEAST / f ? (gain * f) / PARADE_HOMES : -1;
+  }, ({ x, y, plots }) => {
+    const free = plots.filter(p => !p.shop);
+    if (free.length < PARADE_FRONTS[0]) return false;
+    const n = PARADE_FRONTS[0] + Math.floor(vary(x, y, 14222) * (PARADE_FRONTS[1] - PARADE_FRONTS[0] + 1));
+    for (const p of free.slice(0, n)) shop(p);
+    const f = amount(x, y);
+    parades.push([x, y]);
+    cover.serve(x, y, apart(PARADE_REACH, f), PARADE_HOMES / f);
+    return true;
+  }, 0);
+
+  // Corner shops at junctions among terraces, clear of the other shops.
+  const share = CORNER_SHARE[ctx.style?.id ?? 'central'] ?? 0.1;
+  const others = town.pois.filter(p => p.cls === 'shop').map((p): [number, number] => [p.x, p.y]);
+  const plots = [...centre, ...elsewhere].filter(p => p.terrace);
+  for (const j of junctions) {
+    const f = amount(j.x, j.y);
+    const label = labelAt(z, j.x, j.y);
+    if (f <= 0 || (label !== 'rows' && label !== 'old') || !shows(j.x, j.y) || vary(j.x, j.y, 14223) >= share * f) continue;
+    if (others.some(([a, b]) => Math.hypot(a - j.x, b - j.y) < apart(CORNER_SPACING, f))) continue;
+    let best: Plot | undefined, d = CORNER_AROUND;
+    for (const p of plots) {
+      const e = Math.hypot(p.x - j.x, p.y - j.y);
+      if (!p.shop && e < d) { best = p; d = e; }
+    }
+    if (!best) continue;
+    shop(best);
+    others.push([best.x, best.y]);
+  }
+}
+
+/** Whether a point lies within `d` of a ring's edge or inside it. */
+function nearRing(ring: number[], x: number, y: number, d: number): boolean {
+  if (pointInRing(x, y, ring)) return true;
+  for (let a = 0, b = ring.length - 2; a < ring.length; b = a, a += 2) {
+    const ax = ring[b], ay = ring[b + 1], dx = ring[a] - ax, dy = ring[a + 1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(ax + dx * t - x, ay + dy * t - y) < d) return true;
+  }
+  return false;
 }
 
 /** Give finished streets shops and stops, and lay out recreation grounds beside paths. */
 export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = reserveSites(town, ctx)): string[] {
-  const { vary, ground, laid, z, cores, set, amenity = one } = ctx;
+  const { ground, laid, z, set } = ctx;
   const pins = pinsAt(ctx.pins, 'build'), made = [...reservedSites];
   const reach = pinReach(set.scale ?? 0);
   for (const a of town.landuse) if (a.sitePin || a.reserved) {
@@ -1043,7 +1156,7 @@ export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = res
   parkSites(town, ctx);
   const visible = pins.some(p => p.kind === 'shop' || p.kind in WAY_SITES) ? streetView(town, ctx) : () => true;
   for (const p of pins) if (p.kind === 'shop' && pinShop(town, ctx, p, reach, visible)) made.push(p.id);
-  shoppingStreets(town, ground, vary, cores, set.likeness, amenity);
+  townShops(town, ctx);
   const spaced = catchments();
   const rough = town.cover.filter(a => a.cls === 'wetland' || a.cls === 'scrub' || a.cls === 'rock');
   rough.push(...town.landuse.filter(a => a.cls === 'quarry'));

@@ -19,7 +19,8 @@ import { blur, BUILT, LABELS, type Label } from './image-tone';
 import { simplify, streamsOf, traceLines } from './image-water';
 import { labelAt as zoneAt, type Zones } from './image-zones';
 import { gridFabric, type Settings } from './settings';
-import { crossingsOf, controlOf, makeRoundabout, radiusOf, type Roundabout } from './image-junctions';
+import { crossingsOf, controlOf, makeRoundabout, radiusOf, roundaboutOdds, type Roundabout } from './image-junctions';
+import { discCue } from './image-cues';
 import { hash, patch } from './rng';
 import { LOD } from './lod';
 import { offsetRing } from './shape';
@@ -35,6 +36,9 @@ export type GraphEdge = { a: number; b: number; pts: number[]; cls: string; main
 const SPACING: Partial<Record<Label, [number, number]>> = { old: [35, 60], rows: [60, 110], blocks: [60, 110], suburb: [80, 150], towers: [100, 180], works: [120, 250] };
 /** A traced street joins another it comes this close to, m. */
 const SNAP = 8;
+/** Roads that bring traffic into a settlement, and how far round a junction is looked at to tell it stands where one does, m. */
+const ENTRY_ROADS = new Set(['trunk', 'primary', 'secondary']);
+const ENTRY_REACH = 100;
 /** Step of the street tracer, m. */
 const STEP = 4;
 /** Streets shorter than this aren't kept, m. */
@@ -606,21 +610,39 @@ export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettin
       }
       if (best >= 0) forced.set(best, { id: p.id, control: p.kind });
     }
+    /** Where a main road comes into a settlement: built land at the junction with open land and built land a block away round it. */
+    const entry = (x: number, y: number, arms: string[]) => {
+      if (!arms.some((a) => ENTRY_ROADS.has(a))) return false;
+      let open = 0, built = 0;
+      for (let k = 0; k < 8; k++) {
+        const l = labelAt(x + ENTRY_REACH * Math.cos((k * Math.PI) / 4), y + ENTRY_REACH * Math.sin((k * Math.PI) / 4));
+        if (l < 0) continue;
+        if (BUILT.has(LABELS[l])) built++;
+        else if (LABELS[l] !== 'water') open++;
+      }
+      return open >= 2 && built >= 2;
+    };
     for (let v = 0; v < N; v++) {
       if (!inside(v)) continue;
       const [x, y] = [g.nodes[v * 2], g.nodes[v * 2 + 1]];
       const arms = g.edges.filter((e) => (e.a === v) !== (e.b === v)).map((e) => e.cls);
       const at = labelAt(x, y);
       const pin = forced.get(v);
-      const control = pin?.control ?? controlOf(arms, at < 0 ? undefined : LABELS[at], set.style, vary(x, y, 14950), set.roundaboutsAt ? set.roundaboutsAt(x, y) : set.roundabouts ?? 0);
+      const top = arms.reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a));
+      const r = radiusOf(top, ROAD_WIDTH[top] ?? ROAD_WIDTH.minor, set.style, vary(x, y, 14951));
+      // A pale disc or ring of the roundabout's size the picture shows within 15 m of the junction.
+      const like = set.likenessAt ? Math.max(0, Math.min(1, set.likenessAt(x, y))) : likeness;
+      let cue = 0;
+      if (like > 0 && at >= 0 && BUILT.has(LABELS[at]))
+        for (const [dx, dy] of [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10]]) cue = Math.max(cue, discCue(target, cam, x + dx, y + dy, r));
+      const odds = roundaboutOdds(arms, at >= 0 && BUILT.has(LABELS[at]) && entry(x, y, arms), like, cue);
+      const control = pin?.control ?? controlOf(arms, at < 0 ? undefined : LABELS[at], set.style, vary(x, y, 14950), set.roundaboutsAt ? set.roundaboutsAt(x, y) : set.roundabouts ?? 0, odds);
       if (control === 'signals') {
         if (pin) pinnedSignals.push(signals.length);
         signals.push(x, y);
         if (pin) pinsMade.push(pin.id);
       }
       if (control !== 'roundabout') continue;
-      const top = arms.reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a));
-      const r = radiusOf(top, ROAD_WIDTH[top] ?? ROAD_WIDTH.minor, set.style, vary(x, y, 14951));
       const ring = makeRoundabout(g, v, r, top === 'service' ? 'minor' : top, water);
       if (ring) roundabouts.push(ring);
       if (ring && pin) pinsMade.push(pin.id);

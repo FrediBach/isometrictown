@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { controlOf, crossingsOf, makeRoundabout } from '@/image-junctions';
+import { controlOf, crossingsAt, crossingsOf, makeRoundabout, signalsNear } from '@/image-junctions';
 import { streetRules, type Graph } from '@/image-streets';
 import type { Way } from '@/tiles';
 
@@ -108,4 +108,21 @@ test('a crossing can use a short street on the sheet when the nearer street is o
   });
   expect(made).toEqual(['p1']);
   expect(crossings).toEqual([{ x: 0, y: 6, kind: 'zebra', pinned: true }]);
+});
+
+test('people cross where they come and go: within reach of the street, clear of its ends and of other crossings', () => {
+  const ways: Way[] = [{ pts: [0, 0, 200, 0], kind: 'road', width: 8, cls: 'minor' }];
+  // A school 20 m from the street, and two park gates, one at the kerb and one too far back for a crossing of its own.
+  const made = crossingsAt(ways, [], [[60, 20], [140, 6, 12], [100, 20, 12]]);
+  expect(made.map((c) => [Math.round(c.x), Math.round(c.y)])).toEqual([[60, 0], [140, 0]]);
+  // Near the street's end, or beside a crossing already there, none.
+  expect(crossingsAt(ways, made, [[5, 5], [65, 5]])).toEqual(made);
+});
+
+test('the main junction nearest a fire station or hospital gets lights', () => {
+  const g: Graph = { nodes: [0, 0, -100, 0, 100, 0, 0, 100, 300, 0, 300, 100, 400, 0], edges: [] };
+  for (const [a, b, cls] of [[0, 1, 'secondary'], [0, 2, 'secondary'], [0, 3, 'minor'], [4, 2, 'minor'], [4, 5, 'minor'], [4, 6, 'minor']] as const)
+    g.edges.push({ a, b, pts: [g.nodes[2 * a], g.nodes[2 * a + 1], g.nodes[2 * b], g.nodes[2 * b + 1]], cls, main: false });
+  expect(signalsNear(g, [], [[250, 40]])).toEqual([]);
+  expect(signalsNear(g, [], [[40, 40]])).toEqual([0, 0]);
 });
