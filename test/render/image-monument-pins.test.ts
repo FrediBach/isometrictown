@@ -61,7 +61,7 @@ test('two monuments added to one selected square stand separately inside it', ()
   const statue = newPin('statue', [square, fountain], square.x, square.y);
   const { town, pins } = imageScene(picture, { ...defaults, imagePins: [square, fountain, statue] });
   expect(pins).toEqual({ [square.id]: true, [fountain.id]: true, [statue.id]: true });
-  const [f, s] = town.squareMonuments!;
+  const [f, s] = town.squareMonuments!.filter(m => m.pin);
   expect(f.plaza).toBe(s.plaza);
   expect(Math.hypot(f.x - s.x, f.y - s.y)).toBeGreaterThanOrEqual(9);
 });
@@ -73,5 +73,5 @@ test('a pin surrounded by water cannot take credit for an unrelated monument', (
   const statue = newPin('statue', [lake, castle, fountain], 0.5, 0.5);
   const { town, pins } = imageScene(picture, { ...defaults, imagePins: [lake, castle, fountain, statue] });
   expect(pins).toEqual({ [lake.id]: true, [castle.id]: false, [fountain.id]: false, [statue.id]: false });
-  expect(town.squareMonuments ?? []).toEqual([]);
+  expect((town.squareMonuments ?? []).filter(m => m.pin)).toEqual([]);
 });

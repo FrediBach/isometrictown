@@ -13,18 +13,18 @@ import { footprintAtDensity, vacant, type PlotDensity } from './image-density';
 import { learntPlan, planFill, type FloorplanGuides } from './image-floorplans';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
 import { choose, Coverage, settlementNear, type Homes, type Settlement } from './image-siting';
-import { LABELS, type Label } from './image-tone';
+import { BUILT, LABELS, type Label } from './image-tone';
 import { labelAt, type Zones } from './image-zones';
 import { hash } from './rng';
 import { bestRect, corners } from './shape';
-import { walk } from './streets';
+import { pathLength, walk } from './streets';
 import type { Camera } from './camera';
 import type { SiteFit } from './image-cues';
-import type { Graph } from './image-streets';
-import type { Target } from './image-read';
+import type { Graph, GraphEdge } from './image-streets';
+import { toneAt, type Target } from './image-read';
 import type { Settings } from './settings';
 import type { Style } from './styles';
-import type { Area, Building, Poi, Shape, Tagged, Town, Way } from './tiles';
+import { ROAD_WIDTH, type Area, type Building, type Poi, type Shape, type Tagged, type Town, type Way } from './tiles';
 
 /** Buildings are laid out this far beyond the ground that can show, m; those beyond it are context only. */
 const MARGIN = 60;
@@ -251,7 +251,6 @@ type DensityPlot = { empty: boolean; row: boolean; fits: (ring: number[]) => boo
 /** Lay out the buildings on the blocks' lots, then along the streets the blocks don't reach. */
 export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: FrontageOptions): Built {
   const { set, style, vary, occ, laid } = c;
-  const amount = c.amenity ?? (() => 1);
   const [bx0, by0, bx1, by1] = c.box;
   const inBox = (x: number, y: number, pad: number) => x >= bx0 - pad && x <= bx1 + pad && y >= by0 - pad && y <= by1 + pad;
   const out: Built = { buildings: [], tagged: [], pois: [], landuse: [], pools: [] };
@@ -485,20 +484,6 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
   }
 
   frontages(c, out, add, frontageOptions, plots);
-  // One freestanding keep can occupy a spacious old-town or terraced courtyard.
-  for (const { court, label } of blocks) {
-    if (!court || (label !== 'old' && label !== 'rows')) continue;
-    const [x, y] = centre(court);
-    if (!inBox(x, y, 0) || (label === 'rows' && vary(x, y, 14740) >= 0.5) || labelAt(c.z, x, y) !== label || leftOut(vary(x, y, 14204), amount(x, y))) continue;
-    if (!pointInRing(x, y, court) || c.ground.front(x, y) > 75) continue;
-    const room = toRing(x, y, court) - 2;
-    if (room < Math.hypot(8, 6)) continue;
-    const axis = bestRect(court).rect;
-    if (!axis) continue;
-    const large = room >= Math.hypot(10.5, 8);
-    const q = corners({ ...axis, cx: x, cy: y, L: large ? 21 : 16, w: large ? 16 : 12 });
-    if (add({ ring: q, h: 16, building: 'civic', roof: 'flat', poi: { x, y, cls: 'castle', sub: 'castle' } })) break;
-  }
   civicSites(out, c);
   const parish = parishChurch(out, c);
   if (parish) gardenPools.delete(parish);
@@ -613,9 +598,10 @@ type Site = { ring: number[]; clear: number[]; yard: number[]; path: number[] | 
 /** What a site of its own can be put up as. */
 type SiteUse = NonNullable<Lot['use']> | 'fire';
 /** Footprints a landmark's own site tries, largest first: along the street and into the site, m. */
-const SITE_SIZES: Record<SiteUse | 'castle' | 'pocketSquare', [number, number][]> = {
+const SITE_SIZES: Record<SiteUse | 'castle' | 'pocketSquare' | 'memorial', [number, number][]> = {
   castle: [[24, 19], [20, 16], [16, 12]],
   pocketSquare: [[32, 28], [22, 20], [14, 14]],
+  memorial: [[16, 14], [12, 12]],
   church: [[14, 30], [12, 24], [10, 18]],
   townhall: [[26, 18], [20, 15], [16, 12]],
   school: [[44, 14], [32, 12], [24, 11]],
@@ -768,10 +754,10 @@ function printableSite(cam: Camera, ring: number[], height: number): boolean {
   return true;
 }
 
-/** A basin or plinth fits inside one pedestrian square, apart from paths and other monuments. */
-function monumentInSquare(p: PlacedPin, c: BuildContext, town: Town, visible?: (x: number, y: number) => boolean) {
+/** A basin or plinth fits inside one pedestrian square, apart from paths and other monuments (but `self`, being moved). */
+function monumentInSquare(p: { x: number; y: number }, c: BuildContext, town: Town, visible?: (x: number, y: number) => boolean, self?: object, reach = pinReach(c.set.scale)) {
   let best: { plaza: number; x: number; y: number } | undefined;
-  let distance = pinReach(c.set.scale);
+  let distance = reach;
   for (const sq of c.plazas) {
     const outer = sq[0].pts;
     if (!pointInRing(p.x, p.y, outer) && toRing(p.x, p.y, outer) > distance) continue;
@@ -786,7 +772,7 @@ function monumentInSquare(p: PlacedPin, c: BuildContext, town: Town, visible?: (
           if (d >= distance || c.ground.front(x, y) < 4) continue;
           const under = c.ground.under(x, y);
           if (under && under !== 'a square') continue;
-          if (town.squareMonuments?.some(m => m.pin !== p.id && Math.hypot(x - m.x, y - m.y) < 9)) continue;
+          if (town.squareMonuments?.some(m => m !== self && Math.hypot(x - m.x, y - m.y) < 9)) continue;
           const ring = corners({ ...r, cx: x, cy: y, w: 8, L: 8 });
           if (!printableSite(c.cam, ring, 7) || !containsSite(sq, ring) || c.ground.crossesStream(ring)) continue;
           if (visible && !visible(x, y)) continue;
@@ -797,7 +783,7 @@ function monumentInSquare(p: PlacedPin, c: BuildContext, town: Town, visible?: (
   return best;
 }
 
-/** After the skyline is known, shift an obscured monument to a visible spot on its own square. */
+/** After the skyline is known, shift an obscured monument to a visible spot on its own square, or drop one of the town's own that no spot shows. */
 export function revealMonuments(town: Town, c: BuildContext, pins: readonly PlacedPin[], set: Settings): void {
   if (!town.squareMonuments?.length) return;
   const { cam } = c;
@@ -805,30 +791,38 @@ export function revealMonuments(town: Town, c: BuildContext, pins: readonly Plac
   const visible = (x: number, y: number) => [-2, 0, 2].every(d => view(x + cam.cb * d, y - cam.sb * d, 0.5));
   const pinsById = new Map(pins.map(p => [p.id, p]));
   town.squareMonuments = town.squareMonuments.map(m => ({ ...m }));
+  const hidden = new Set<object>();
   for (const m of town.squareMonuments) {
     if (visible(m.x, m.y)) continue;
-    const pin = pinsById.get(m.pin);
-    if (!pin) continue;
-    const site = monumentInSquare(pin, { ...c, plazas: [town.plazas[m.plaza]] }, town, visible);
+    // A pinned monument looks round its pin; the town's own round where it stands, on its own square.
+    const from = m.pin ? pinsById.get(m.pin) : { x: m.x, y: m.y };
+    if (!from) continue;
+    const site = monumentInSquare(from, { ...c, plazas: [town.plazas[m.plaza]] }, town, visible, m);
     if (site) { m.x = site.x; m.y = site.y; }
+    // The town puts up no monument no one would see; its square stays.
+    else if (!m.pin) hidden.add(m);
   }
+  if (hidden.size) town.squareMonuments = town.squareMonuments.filter(m => !hidden.has(m));
 }
 
-/** A keep gets its own street frontage; a basin or plinth can make a pocket square if none is available. */
-function placeCatalogueLandmark(p: PlacedPin, kind: 'castle' | 'fountain' | 'statue', c: BuildContext, town: Town, suitable: (ring: number[]) => boolean): boolean {
-  let monument = kind === 'castle' ? undefined : monumentInSquare(p, c, town);
+/**
+ * A keep gets its own street frontage; a basin or plinth can make a pocket square if none is
+ * available. For a pin (`id`), within its reach; for the town's own keep, within `reach`.
+ */
+function placeCatalogueLandmark(p: { x: number; y: number; id?: string }, kind: 'castle' | 'fountain' | 'statue', c: BuildContext, town: Town, suitable: (ring: number[]) => boolean, reach = pinReach(c.set.scale)): boolean {
+  let monument = kind === 'castle' ? undefined : monumentInSquare(p, c, town, undefined, undefined, reach);
   if (!monument) {
     const keep = kind === 'castle';
     const find = (streets: Way[]) => pinnedSite(p, keep ? 'castle' : 'pocketSquare', c, {
-      streets, suitable: ring => printableSite(c.cam, ring, keep ? 26 : 7) && suitable(ring),
-    });
+      streets, suitable: ring => printableSite(c.cam, ring, keep ? KEEP_HEIGHT + 10 : 7) && suitable(ring),
+    }, reach);
     let site = find(town.ways);
     if (!site) {
       // A keep or a pocket square may open straight onto a public park, reached on foot across the grass.
       // The site and any short approach stay on the dry plot outside its boundary.
       const edges: Way[] = [];
       for (const park of c.parks) for (const { pts } of park) {
-        if (toRing(p.x, p.y, pts) < pinReach(c.set.scale))
+        if (toRing(p.x, p.y, pts) < reach)
           edges.push({ pts: [...pts, pts[0], pts[1]], kind: 'path', cls: 'footway', width: 0 });
       }
       if (edges.length) site = find(edges);
@@ -838,7 +832,7 @@ function placeCatalogueLandmark(p: PlacedPin, kind: 'castle' | 'fountain' | 'sta
     const [x, y] = centre(site.ring);
     const shape = [{ pts: site.ring, seam: new Uint8Array(site.ring.length / 2) }];
     if (keep) {
-      town.buildings.push({ shape, h: 16, min: 0, castlePin: p.id });
+      town.buildings.push({ shape, h: KEEP_HEIGHT, min: 0, ...(p.id ? { castlePin: p.id } : { keep: true }) });
       town.tagged.push({ x, y, building: 'civic', roof: 'flat', from: 'image' });
       town.pois.push({ x, y, cls: 'castle', sub: 'castle' });
       return true;
@@ -847,7 +841,7 @@ function placeCatalogueLandmark(p: PlacedPin, kind: 'castle' | 'fountain' | 'sta
     if (town.plazas !== c.plazas) c.plazas.push(shape);
     monument = { plaza, x, y };
   }
-  if (kind !== 'castle') (town.squareMonuments ??= []).push({ pin: p.id, kind, ...monument });
+  if (kind !== 'castle') (town.squareMonuments ??= []).push({ ...(p.id && { pin: p.id }), kind, ...monument });
   return true;
 }
 
@@ -1202,7 +1196,197 @@ export function landmarks(blocks: Block[], c: BuildContext, town?: Town): string
     serve(fireCover, at, FIRE_REACH, FIRE_HOMES);
     return true;
   }, 0);
+  if (town) {
+    const lots = new Footprints();
+    for (const b of blocks) for (const l of b.lots) if (l.use) lots.add(lotRing(l));
+    const clear = openGround ??= siteGround(town, c);
+    const suitable = (ring: number[]) => !lots.touches(ring) && clear(ring);
+    townKeeps(blocks, c, town, suitable);
+    townMonuments(blocks, c, town, suitable);
+  }
   return made;
+}
+
+/** The chance a settlement with old town has a castle keep, by style, and the least distance between two, m. Hand estimates until the amenity lab learns them (§8.2 of docs/plans/image-auto-placement.md). */
+const KEEP_ODDS: Partial<Record<Style['id'], number>> = { central: 0.6, alpine: 0.5, british: 0.5, french: 0.5, eastern: 0.4, mediterranean: 0.4, nordic: 0.25, dutch: 0.2, arid: 0.2, eastAsian: 0.2, generic: 0.3 };
+const KEEP_SPACING = 3000;
+/** A keep's height, m. */
+const KEEP_HEIGHT = 16;
+
+/**
+ * The town's own castle keeps (§8.2 of docs/plans/image-auto-placement.md): only in the styles
+ * that have castles, only where a settlement has old town, at most one to 3 km. Each stands
+ * freely in a roomy courtyard of the old town or its rows, or on a site of its own at the old
+ * town's edge, where it looks out over open land, water or a park; where the picture is dark,
+ * as a keep's mass is, more readily.
+ */
+function townKeeps(blocks: Block[], c: BuildContext, town: Town, suitable: (ring: number[]) => boolean): void {
+  const h = c.homes;
+  const odds = KEEP_ODDS[c.style.id] ?? 0;
+  if (!h || !odds) return;
+  const amount = c.amenity ?? (() => 1);
+  const keeps: [number, number][] = town.pois.filter(p => p.cls === 'castle').map(p => [p.x, p.y]);
+  const dark = (x: number, y: number) => {
+    const t = toneAt(c.target, c.cam.sx(x, y), c.cam.sy(x, y, 0));
+    return t === null ? 0 : (c.fit?.weight(x, y) ?? c.set.likeness) * (0.5 - t);
+  };
+  type Spot = { x: number; y: number; v: number; court?: number[] };
+  for (const s of [...h.settlements].sort((a, b) => b.seen - a.seen || a.id - b.id)) {
+    const f = amount(...s.core);
+    if (s.seen <= 0 || !(s.fabric.old ?? 0) || f <= 0 || leftOut(c.vary(...s.core, 14224), Math.min(1, odds * f))) continue;
+    const spots: Spot[] = [];
+    // Courtyards of its old town and rows roomy enough for a keep standing free.
+    for (const { court, label } of blocks) {
+      if (!court || (label !== 'old' && label !== 'rows')) continue;
+      const [x, y] = centre(court);
+      if (settlementNear(h, x, y, 50) !== s || labelAt(c.z, x, y) !== label || (label === 'rows' && c.vary(x, y, 14740) >= 0.5)) continue;
+      if (!pointInRing(x, y, court) || c.ground.front(x, y) > 75 || toRing(x, y, court) - 2 < Math.hypot(8, 6)) continue;
+      const axis = bestRect(court).rect;
+      if (!axis) continue;
+      const large = toRing(x, y, court) - 2 >= Math.hypot(10.5, 8);
+      const q = ccw(corners({ ...axis, cx: x, cy: y, L: large ? 21 : 16, w: large ? 16 : 12 }));
+      if (!printableSite(c.cam, q, KEEP_HEIGHT + 10) || !c.occ.free(q) || !c.ground.clear(q) || !suitable(q)) continue;
+      spots.push({ x, y, v: 1 + 2 * dark(x, y), court: q });
+    }
+    // The old town's edge, looking out over open land, water or a park.
+    for (let k = 0; k < h.homes.length; k += 2) {
+      if (h.settlement[k] !== s.id || !h.view[k] || h.edge[k] > 60) continue;
+      const i = k % h.W, j = (k - i) / h.W;
+      const x = h.x0 + (i + 0.5) * h.cell, y = h.y0 + (j + 0.5) * h.cell;
+      if (labelAt(c.z, x, y) !== 'old') continue;
+      let open = 0, water = 0;
+      for (let a = 0; a < 8; a++) {
+        const l = labelAt(c.z, x + 60 * Math.cos((a * Math.PI) / 4), y + 60 * Math.sin((a * Math.PI) / 4));
+        if (l === 'water') water++;
+        else if (l && !BUILT.has(l)) open++;
+      }
+      if (open + water) spots.push({ x, y, v: 0.8 + (water ? 0.3 : 0) + 2 * dark(x, y) });
+    }
+    let tries = 6;
+    choose(spots, ({ x, y, v }) => (keeps.some(([a, b]) => Math.hypot(a - x, b - y) < apart(KEEP_SPACING, amount(x, y))) ? -1 : v), ({ x, y, court }) => {
+      if (tries-- <= 0) return false;
+      if (court) {
+        c.occ.take(court);
+        town.buildings.push({ shape: [{ pts: court, seam: new Uint8Array(court.length / 2) }], h: KEEP_HEIGHT, min: 0, keep: true });
+        town.tagged.push({ x, y, building: 'civic', roof: 'flat', from: 'image' });
+        town.pois.push({ x, y, cls: 'castle', sub: 'castle' });
+      } else if (!placeCatalogueLandmark({ x, y }, 'castle', c, town, suitable, 60)) return false;
+      keeps.push([x, y]);
+      return true;
+    }, 0, 1);
+  }
+}
+
+/** Straight streets this long or longer that end in a T close the view with a monument, as many of them as this; and how far beyond the junction the pocket square stands, m. */
+const VIEW_STREET = 200;
+const VIEW_SHARE = 0.6;
+const VIEW_BEYOND = 22;
+/** A street carries straight on through a junction where its next stretch turns less than this (the cosine of about 15°). */
+const STRAIGHT_ON = 0.966;
+/** The share of town halls with no square that get one in front with a monument, and of village churches with a memorial beside them, by style. */
+const HALL_MONUMENT = 0.5;
+const MEMORIAL: Partial<Record<Style['id'], number>> = { british: 0.6, french: 0.6, central: 0.4, alpine: 0.4, dutch: 0.3, nordic: 0.3, eastern: 0.3, mediterranean: 0.3 };
+/** How far a pocket square is sought from where it is wanted, m, the least distance between two monuments, and from a square, which has its own. */
+const MONUMENT_REACH = 50;
+const MONUMENT_SPACING = 300;
+const SQUARE_CLEAR = 120;
+
+/**
+ * The town's own monuments, each on a pocket square of its own (§8.1 of
+ * docs/plans/image-auto-placement.md): a fountain or statue at the head of a long straight street
+ * that ends in a T, closing the view down it; one in front of a town hall with no square; and a
+ * memorial beside a village church, in the styles that have the habit. Squares keep the
+ * renderer's own fountain or statue.
+ */
+function townMonuments(blocks: Block[], c: BuildContext, town: Town, suitable: (ring: number[]) => boolean): void {
+  const amount = c.amenity ?? (() => 1);
+  const at: [number, number][] = (town.squareMonuments ?? []).map(m => [m.x, m.y]);
+  const squares = c.plazas.map(sq => centre(sq[0].pts));
+  const room = (x: number, y: number) => {
+    const f = amount(x, y);
+    return f > 0 && !at.some(([a, b]) => Math.hypot(a - x, b - y) < apart(MONUMENT_SPACING, f)) && !squares.some(([a, b]) => Math.hypot(a - x, b - y) < SQUARE_CLEAR);
+  };
+  const kindAt = (x: number, y: number) => (c.vary(x, y, 14227) < 0.5 ? 'fountain' : 'statue') as 'fountain' | 'statue';
+  // A pocket square is paving, paler than the houses it replaces: less likely where the picture is dark, as far as Likeness lets it count.
+  const pale = (x: number, y: number) => {
+    const t = toneAt(c.target, c.cam.sx(x, y), c.cam.sy(x, y, 0));
+    return t === null ? 1 : Math.max(0, Math.min(1, 1 + 2 * (c.fit?.weight(x, y) ?? c.set.likeness) * (t - 0.5)));
+  };
+  const put = (x: number, y: number, kind: 'fountain' | 'statue', streets?: Way[], size: 'pocketSquare' | 'memorial' = 'pocketSquare') => {
+    const site = pinnedSite({ x, y }, size, c, { streets: streets ?? town.ways, suitable: ring => printableSite(c.cam, ring, 7) && suitable(ring) }, MONUMENT_REACH);
+    if (!site) return false;
+    reserveSite(site, site.clear, c, town);
+    const [mx, my] = centre(site.ring);
+    const shape = [{ pts: site.ring, seam: new Uint8Array(site.ring.length / 2) }];
+    const plaza = town.plazas.push(shape) - 1;
+    if (town.plazas !== c.plazas) c.plazas.push(shape);
+    (town.squareMonuments ??= []).push({ kind, plaza, x: mx, y: my });
+    at.push([mx, my]);
+    return true;
+  };
+
+  // The head of a long straight street that ends in a T, across the street it meets.
+  const g = c.graph;
+  if (g) {
+    const arms = new Map<number, GraphEdge[]>();
+    for (const e of g.edges) for (const v of [e.a, e.b]) arms.set(v, [...(arms.get(v) ?? []), e]);
+    /** Which way an edge leaves a node, from its first stretch of 20 m or so. */
+    const away = (e: GraphEdge, v: number): [number, number] => {
+      const p = e.pts, n = p.length;
+      const [x0, y0] = e.a === v ? [p[0], p[1]] : [p[n - 2], p[n - 1]];
+      let k = e.a === v ? 2 : n - 4;
+      while (k > 0 && k < n - 2 && Math.hypot(p[k] - x0, p[k + 1] - y0) < 20) k += e.a === v ? 2 : -2;
+      const dx = p[k] - x0, dy = p[k + 1] - y0, len = Math.hypot(dx, dy) || 1;
+      return [dx / len, dy / len];
+    };
+    /** How far a street runs straight on from node `v` along edge `e`, through crossroads where it carries straight on, m. */
+    const run = (e: GraphEdge, v: number) => {
+      const [dx, dy] = away(e, v);
+      let length = 0, at = v, edge: GraphEdge | undefined = e;
+      for (let steps = 0; edge && steps < 40; steps++) {
+        length += pathLength(edge.pts);
+        at = edge.a === at ? edge.b : edge.a;
+        const from: GraphEdge = edge;
+        edge = (arms.get(at) ?? []).find(o => o !== from && !o.ring && (([ux, uy]) => ux * dx + uy * dy > STRAIGHT_ON)(away(o, at)));
+      }
+      const chord = Math.hypot(g.nodes[2 * at] - g.nodes[2 * v], g.nodes[2 * at + 1] - g.nodes[2 * v + 1]);
+      return chord >= 0.97 * length ? length : 0;
+    };
+    const views: { x: number; y: number; v: number; streets: Way[] }[] = [];
+    for (const [v, list] of arms) {
+      if (list.length !== 3) continue;
+      // The stem of a T: the arm square to the other two, which run straight across its end.
+      for (const e of list) {
+        const others = list.filter(o => o !== e);
+        const [a1, a2] = others.map(o => away(o, v));
+        const d = away(e, v);
+        if (e.ring || a1[0] * a2[0] + a1[1] * a2[1] > -0.85 || Math.abs(d[0] * a1[0] + d[1] * a1[1]) > 0.5) continue;
+        const length = run(e, v);
+        if (length < VIEW_STREET) continue;
+        const x = g.nodes[2 * v] - d[0] * VIEW_BEYOND, y = g.nodes[2 * v + 1] - d[1] * VIEW_BEYOND;
+        const label = labelAt(c.z, x, y);
+        if (!label || !BUILT.has(label) || label === 'works' || c.cam.panelAtGround(x, y) < 0) continue;
+        views.push({ x, y, v: length / VIEW_STREET, streets: others.map(o => ({ pts: o.pts, kind: 'road', cls: o.cls, width: ROAD_WIDTH[o.cls] ?? ROAD_WIDTH.minor })) });
+      }
+    }
+    choose(views, ({ x, y, v }) => (room(x, y) && !leftOut(c.vary(x, y, 14225), VIEW_SHARE * amount(x, y) * pale(x, y)) ? v : -1),
+      ({ x, y, streets }) => put(x, y, kindAt(x, y), streets), 0);
+  }
+
+  // In front of a town hall with no square, and a memorial beside a village church.
+  const h = c.homes;
+  const memorial = MEMORIAL[c.style.id] ?? 0;
+  const anchors: [number, number, 'townhall' | 'church'][] = [];
+  for (const b of blocks) for (const l of b.lots) if (l.use === 'townhall' || l.use === 'church') anchors.push([...centre(lotRing(l)), l.use]);
+  for (const p of town.pois) if (p.cls === 'town_hall') anchors.push([p.x, p.y, 'townhall']);
+  for (const t of town.tagged) if (t.from === 'image' && (t.building === 'church' || t.building === 'mosque' || t.building === 'temple')) anchors.push([t.x, t.y, 'church']);
+  for (const [x, y, use] of anchors) {
+    if (!room(x, y) || squares.some(([a, b]) => Math.hypot(a - x, b - y) < 60) || c.cam.panelAtGround(x, y) < 0) continue;
+    const village = !!h && (settlementNear(h, x, y, 100)?.rank ?? 0) <= 1;
+    const share = use === 'townhall' ? HALL_MONUMENT : village ? memorial : 0;
+    if (leftOut(c.vary(x, y, 14226), Math.min(1, share * amount(x, y) * pale(x, y)))) continue;
+    put(x, y, use === 'church' ? 'statue' : kindAt(x, y), undefined, use === 'church' ? 'memorial' : 'pocketSquare');
+  }
 }
 
 /** A pitch in a park beside a school, square to it either way round, clear of the park's paths and edges, as near the school as it fits; null if none does. */

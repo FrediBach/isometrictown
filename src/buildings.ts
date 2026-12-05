@@ -457,7 +457,7 @@ function flat(B: Build, b: Building, rings: WallRing[], info: Info | undefined, 
   prism(B, rings, z0, H, { roof: true, windows: true, pen: LINEWORK, ...fronts(info), shop: z0 === 0 ? shopSide(info) : undefined }, solid);
   solid.casts.push({ ring: rings[0].pts, h: H });
   // Too small to tell merlon from gap, battlements close up into a black band: a parapet reads better.
-  const merlon = b.castlePin ? 1.8 : 0.7;
+  const merlon = b.castlePin || b.keep ? 1.8 : 0.7;
   if (info?.castle && set.details && B.cam.within('details', () => shows(B.cam, LOD.battlements, merlon))) battlements(B, rings[0], b.shape.slice(1), H, out, merlon);
   else if ((info?.parapet || info?.castle) && set.details) parapet(B, rings, H, solid);
   const pad = !!info?.hospital && set.details && helipad(B, b, H, solid);

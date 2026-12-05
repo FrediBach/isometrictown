@@ -345,7 +345,7 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   const ctx: BuildContext = { ...layout.context, set, density, guides, pins: pins ?? layout.context.pins, occ: layout.context.occ.clone(), laid: new Footprints(), placed: new Set(layout.pinsMade) };
   const sites = reserveSites(town, ctx, blocks);
   // Courtyard infill, deeper houses and garden pools also leave the keep's footprint free.
-  const keeps = layout.town.buildings.filter(b => b.castlePin).map(b => b.shape[0].pts);
+  const keeps = layout.town.buildings.filter(b => b.castlePin || b.keep).map(b => b.shape[0].pts);
   if (town.landuse.some(a => a.sitePin || a.reserved) || keeps.length) {
     ctx.ground = new Ground(town, keeps);
     for (const a of town.landuse) if (a.sitePin || a.reserved) ctx.occ.fill([a.shape[0].pts]);

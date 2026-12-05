@@ -13,9 +13,10 @@ export type Shape = Ring[];
 /**
  * `guess` marks a building whose height is OpenMapTiles' 5 m default, i.e. the map gives none.
  * `context` marks one loaded only so that its neighbours are classified as they would be from
- * any view; `render()` drops these once buildings are classified. A keep placed by hand records its `castlePin`.
+ * any view; `render()` drops these once buildings are classified. A keep placed by hand records its `castlePin`;
+ * `keep` marks one the town put up on ground of its own.
  */
-export type Building = { shape: Shape; h: number; min: number; guess?: boolean; context?: boolean; info?: Info; castlePin?: string };
+export type Building = { shape: Shape; h: number; min: number; guess?: boolean; context?: boolean; info?: Info; castlePin?: string; keep?: boolean };
 /**
  * Building tags from OpenStreetMap, at the building's centre. Image mode gives the same evidence
  * for the buildings it lays out, marked `from: 'image'` so they don't count as OSM tags.
@@ -78,8 +79,8 @@ export type Town = {
   green: Shape[];
   wood: Shape[];
   plazas: Shape[];
-  /** Monuments placed by hand in pedestrian squares. The index is into plazas. */
-  squareMonuments?: { pin: string; kind: 'fountain' | 'statue'; plaza: number; x: number; y: number }[];
+  /** Monuments in pedestrian squares, placed by hand (`pin`) or by the town in image mode. The index is into plazas. */
+  squareMonuments?: { pin?: string; kind: 'fountain' | 'statue'; plaza: number; x: number; y: number }[];
   ways: Way[];
   pois: Poi[];
   /** House-number points as flat [x, y, ...]. */

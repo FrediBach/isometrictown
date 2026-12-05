@@ -15,7 +15,7 @@ const pic = PICTURES.gradient();
 const base: Settings = { ...structuredClone(DEFAULT_SETTINGS), source: 'image', image: pic.id, imageName: pic.name, scale: 2500, tilt: 40, power: false, sheet: 'a3' };
 const pin = (kind: PinKindId, x: number, y: number, more: Partial<ImagePin> = {}): ImagePin => ({ ...newPin(kind, [], x, y), ...more });
 /** Kinds the town provides of its own accord, as Amenities sets them; street controls follow the learnt rates instead. */
-const FACILITIES: PinKindId[] = ['worship', 'townhall', 'school', 'hospital', 'fire', 'cemetery', 'castle', 'parking', 'shop', 'bus', 'fuel', 'campsite', 'playground', 'football', 'tennis', 'basketball', 'track', 'pool'];
+const FACILITIES: PinKindId[] = ['worship', 'townhall', 'school', 'hospital', 'fire', 'cemetery', 'castle', 'fountain', 'statue', 'parking', 'shop', 'bus', 'fuel', 'campsite', 'playground', 'football', 'tennis', 'basketball', 'track', 'pool'];
 /** How many of each facility the town has where it shows. */
 function facilities(s: ReturnType<typeof imageScene>): Partial<Record<PinKindId, [number, number][]>> {
   const [x0, y0, x1, y1] = s.cam.rect;
@@ -206,6 +206,55 @@ describe("the picture's playing fields", () => {
   test("at Likeness 0 the picture doesn't place them", () => {
     const s = at(0);
     for (const p of pitches(s)) expect(inRect(s, p.sx, p.sy)).toBe(-1);
+  });
+});
+
+describe("the town's own monuments and keeps", () => {
+  const british = imageScene(pic, { ...base, style: 'british' });
+
+  test('long straight streets that end in a T have a monument closing the view, on a square of its own', () => {
+    const own = (british.town.squareMonuments ?? []).filter((m) => !m.pin);
+    expect(own.length).toBeGreaterThan(0);
+    const g = british.streets;
+    const arms = new Map<number, typeof g.edges>();
+    for (const e of g.edges) for (const v of [e.a, e.b]) arms.set(v, [...(arms.get(v) ?? []), e]);
+    const node = (v: number): [number, number] => [g.nodes[2 * v], g.nodes[2 * v + 1]];
+    /** How far a street runs straight from a node, through crossroads, roughly. */
+    const straight = (v: number, ux: number, uy: number) => {
+      let at = v, length = 0;
+      for (let steps = 0; steps < 40; steps++) {
+        const next = (arms.get(at) ?? []).find((e) => {
+          const [x, y] = node(e.a === at ? e.b : e.a), [ax, ay] = node(at), d = Math.hypot(x - ax, y - ay);
+          return d > 0 && ((x - ax) * ux + (y - ay) * uy) / d > 0.95;
+        });
+        if (!next) break;
+        const to = next.a === at ? next.b : next.a;
+        length += Math.hypot(node(to)[0] - node(at)[0], node(to)[1] - node(at)[1]);
+        at = to;
+      }
+      return length;
+    };
+    const anchors = [...british.town.pois.filter((p) => p.cls === 'town_hall'), ...british.town.tagged.filter((t) => t.building === 'church')];
+    for (const m of own) {
+      expect(pointIn(british.town.plazas[m.plaza][0].pts, m.x, m.y)).toBe(true);
+      // Across the head of a T from a street running straight away from it for 200 m or more, or beside a town hall or church; its square may stand a little along.
+      const view = [...arms.keys()].some((v) => {
+        const [x, y] = node(v), d = Math.hypot(m.x - x, m.y - y);
+        return arms.get(v)!.length === 3 && d < 90 && straight(v, (x - m.x) / d, (y - m.y) / d) >= 180;
+      });
+      expect(view || anchors.some((a) => Math.hypot(a.x - m.x, a.y - m.y) < 90)).toBe(true);
+    }
+    expect(plausibility(british.town)).toEqual([]);
+  });
+
+  test('castle keeps stand only in the styles that have castles, and only by old town', () => {
+    const keeps = (style: Settings['style']) => imageScene(pic, { ...base, style, imageAmenities: 2 }).town.pois.filter((p) => p.cls === 'castle');
+    expect(keeps('american')).toEqual([]);
+    expect(keeps('antipodean')).toEqual([]);
+    const central = imageScene(pic, { ...base, style: 'central', imageAmenities: 2 });
+    const found = central.town.pois.filter((p) => p.cls === 'castle');
+    expect(found.length).toBeGreaterThan(0);
+    for (const k of found) expect(central.homes!.settlements.some((s) => (s.fabric.old ?? 0) > 0 && Math.hypot(s.x - k.x, s.y - k.y) < 3000)).toBe(true);
   });
 });
 
