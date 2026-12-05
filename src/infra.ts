@@ -252,7 +252,9 @@ export function moorings(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const solids: Solid[] = [];
   const water = (x: number, y: number) => onMask(paper, M.water, x, y) && !onMask(paper, M.pool, x, y);
   for (const [i, shape] of town.water.entries()) {
-    if (town.lakeBoats?.has(i)) continue;
+    // Small image lakes keep their boats under sail, but for those moored at a harbour.
+    const small = !!town.lakeBoats?.has(i);
+    if (small && !harbours.length) continue;
     for (const ring of shape) {
       const p = ring.pts;
       const n = p.length / 2;
@@ -277,6 +279,7 @@ export function moorings(B: Build, paper: Paper, town: Town, M: Masks): Extra {
           }
           if (!water(x + nx * 3, y + ny * 3) || water(x - nx * 2.5, y - ny * 2.5)) continue;
           const harbour = harbours.some((h) => Math.hypot(h.x - x, h.y - y) < 250);
+          if (small && !harbour) continue;
           const quay = onMask(paper, M.road, x - nx * 2.5, y - ny * 2.5) || onMask(paper, M.foot, x - nx * 2.5, y - ny * 2.5);
           if (!harbour && !quay) continue;
           const [k0, k1] = B.key(x, y);
@@ -295,6 +298,27 @@ export function moorings(B: Build, paper: Paper, town: Town, M: Masks): Extra {
         }
       }
     }
+  }
+  // Boats alongside a harbour's jetties, on either side, where the water holds them.
+  for (const w of town.ways) {
+    if (!w.berths || w.pts.length < 4) continue;
+    const [ax, ay, bx, by] = w.pts.slice(-4), len = Math.hypot(bx - ax, by - ay);
+    if (len < 10) continue;
+    const ux = (bx - ax) / len, uy = (by - ay) / len;
+    for (let t = 9; t < len - 2; t += 8.5)
+      for (const side of [-1, 1]) {
+        const [k0, k1] = B.key(ax + ux * t + side, ay + uy * t);
+        const h = (salt: number) => hash(k0, k1, B.set.seed, 2140 + salt);
+        if (h(0) > 0.75) continue;
+        const bl = 5.5 + h(1) * 2.5, beam = 2.1 + h(2) * 0.8;
+        const off = side * (w.width / 2 + beam / 2 + 0.6);
+        const cx = ax + ux * t - uy * off, cy = ay + uy * t + ux * off;
+        // Clear water a metre beyond bow and stern, so no boat lies across the shore.
+        if (!water(cx + ux * (bl * 0.5 + 1), cy + uy * (bl * 0.5 + 1)) || !water(cx - ux * (bl * 0.5 + 1), cy - uy * (bl * 0.5 + 1)) || !water(cx - uy * side * beam, cy + ux * side * beam)) continue;
+        if (B.set.abandon > 0 && (hash(k0, k1, B.set.seed, 9828) >= LEFT_MOORED ? left(B, 'moored', cx, cy, 9829) : left(B, 'wrecks', cx, cy, 10050))) continue;
+        const f = h(3) < 0.5 ? 1 : -1;
+        solids.push(boat(B, cx, cy, ux * f, uy * f, bl, beam));
+      }
   }
   return { solids, draw: () => {} };
 }

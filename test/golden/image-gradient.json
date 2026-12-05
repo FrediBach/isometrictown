@@ -1,5 +1,5 @@
 {
-  "likeness": {"score":0.667,"dE":[0.041,0.032],"ssim":0.224},
+  "likeness": {"score":0.663,"dE":[0.041,0.032],"ssim":0.217},
   "region": {"country":"Image","code":"","style":"central","left":false},
   "counts": {"buildings":1172,"houses":654,"trees":1992,"cars":333,"lamps":233},
   "census": {
@@ -45,12 +45,12 @@
     "worship": 1
   },
   "plan": {
-    "lifts": 9623,
-    "rawLifts": 13994,
-    "inkMm": 42703.1,
-    "travelMm": 23707.6,
-    "minutes": 70.8,
-    "pens": [["Shadows",1981,6136.8],["Water",247,849.5],["Greenery",1505,4270.3],["Roofs",1935,10132],["Linework",3955,21314.4]]
+    "lifts": 9711,
+    "rawLifts": 14088,
+    "inkMm": 42906,
+    "travelMm": 23718.7,
+    "minutes": 71.4,
+    "pens": [["Shadows",1981,6136.8],["Water",246,839.6],["Greenery",1505,4270.3],["Roofs",1935,10132],["Linework",4044,21527.3]]
   },
   "features": {
     "buildings": [3218,11331.5],
@@ -60,19 +60,22 @@
     "ground": [960,1854.4],
     "lamps": [196,384.4],
     "life": [30,98.9],
-    "paths": [1,1.1],
+    "life:moorings": [46,119.9],
+    "paths": [2,2.1],
     "rails": [37,377.1],
     "roofHatch": [831,1993.6],
     "roofs": [4004,8094.8],
     "rooftops": [15,43.9],
     "shadeWalls": [9,29.1],
     "shadows": [1840,5901.3],
+    "streets:bridges": [38,46.7],
     "streets:kerbs": [733,3738.6],
     "streets:platforms": [9,80.1],
-    "streets:plazas": [20,152.3],
+    "streets:plazas": [23,149.7],
+    "streets:railings": [6,48.3],
     "streets:squares": [11,14.5],
     "trees": [827,2795.8],
-    "water": [266,1139.1],
+    "water": [266,1128.7],
     "windows": [155,545]
   },
   "facets": {
@@ -217,8 +220,8 @@
     "trees/image-trees": [51,223.4],
     "trees/street-trees": [566,1843],
     "water/pools": [20,57.8],
-    "water/shores": [6,247],
-    "water/waves": [240,834.4],
+    "water/shores": [7,246.5],
+    "water/waves": [239,824.5],
     "windows/apartment": [13,29.6],
     "windows/chimneys": [71,251.8],
     "windows/civic": [8,22.7],
@@ -242,5 +245,5 @@
     "windows/tall-windows": [8,22.7],
     "windows/terrace": [129,475.5]
   },
-  "svg": {"bytes":553957,"sha1":"061bbce642c06246"}
+  "svg": {"bytes":558363,"sha1":"b5bd51a9d0a9aae8"}
 }

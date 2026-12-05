@@ -11,13 +11,15 @@
 import { villageRailway } from './image-rail';
 import { ROCK_RATE, rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
+import { Shores } from './image-harbours';
+import { chimneyStacks, farmsteads } from './image-works';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
 import { amenitiesOf, leftOut, parkingSites, reserveSites, SITE_SIZE, type Anchor } from './image-amenities';
 import { crossingsAt, signalsNear } from './image-junctions';
 import { blocksOf, lotRing, Occupancy, type Block, type Vary } from './image-blocks';
 import { FloorplanGuides } from './image-floorplans';
-import { buildingsOf, fieldBarns, landmarks, revealMonuments, ROW_LOT_MM, type BuildContext, type FrontageLot } from './image-buildings';
+import { buildingsOf, landmarks, revealMonuments, ROW_LOT_MM, type BuildContext, type FrontageLot } from './image-buildings';
 import { centre, Footprints, Ground, inShape } from './image-check';
 import { tintKey, tintPicture } from './image-tint';
 import { plotDensity } from './image-density';
@@ -26,7 +28,7 @@ import { imageHeights } from './image-heights';
 import { tune, type Prediction, type Seen } from './image-tune';
 import { fitImage, toImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
-import { readImage, remapTarget, targetGrid, type Target } from './image-read';
+import { readImage, remapTarget, targetGrid, toneAt, type Target } from './image-read';
 import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinKindId, type PinOutcomes, type PlacedPin, type TownSite } from './image-pins';
 import { amenityFactor, homesOf, townSites, type Homes } from './image-siting';
 import { cropOdds, fieldHints, SiteFit } from './image-cues';
@@ -305,9 +307,17 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
   // Only draw up those footprints if the station search has a usable street frontage.
   const context = (): BuildContext => ({ cam, target, z: zones, set, style, box, vary, occ: occ.clone(), ground: new Ground(town), laid: new Footprints(),
     plazas: town.plazas.slice(0, squares), parks, paths, ways: st.ways, cores: st.cores, mmPerMetre, pins, homes });
-  villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, () => buildingsOf(blocks, context()).buildings);
-  rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, new Ground(town), occ, vary, pins, ROCK_RATE[style.id] ?? 1);
-  return { town, graph: st.graph, blocks, occ, zones, vary, paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade: st.pinsMade };
+  const pinsMade = [...st.pinsMade];
+  const housing = () => buildingsOf(blocks, context()).buildings;
+  // A station pin takes the village line's one station; where none has room, the town lays its own.
+  let station = false;
+  for (const p of pinsAt(pins, 'layout')) if (!station && p.kind === 'station' && villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, { x: p.x, y: p.y, reach: pinReach(set.scale) })) {
+    station = true;
+    pinsMade.push(p.id);
+  }
+  if (!station) villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing);
+  pinsMade.push(...rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, new Ground(town), occ, vary, pins, ROCK_RATE[style.id] ?? 1, pinReach(set.scale)));
+  return { town, graph: st.graph, blocks, occ, zones, vary, paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade };
 }
 
 /**
@@ -321,9 +331,17 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   const local = localOf(masks, cam, 'imageAmenities');
   const everywhere = amenityFactor(set.imageAmenities);
   const amenity = local ? (x: number, y: number) => amenityFactor(local(x, y)) : () => everywhere;
-  const carParks = parkingSites(town, s.zones, occ, s.vary, pins?.length ? { pins, reach: pinReach(set.scale), cam } : undefined, amenity);
   const likeness = localOf(masks, cam, 'likeness') ?? (() => set.likeness);
   const fit = new SiteFit(target, cam, s.zones, set.scale, set.tilt, likeness);
+  // Harbours first, as they take the shore: the pinned ones, then the town's own, which lean to
+  // where the picture is dark enough for their jetties and boats, as far as Likeness lets it count.
+  const shores = new Shores(town, cam);
+  const harbours = pinsAt(pins, 'site').filter((p) => p.kind === 'harbour' && shores.at(p.x, p.y, pinReach(set.scale), occ, s.vary)).map((p) => p.id);
+  shores.own(s.homes, style.id, amenity, occ, s.vary, (x, y) => {
+    const t = toneAt(target, cam.sx(x, y), cam.sy(x, y, 0));
+    return t === null ? 0 : fit.weight(x, y) * (0.5 - t);
+  });
+  const carParks = parkingSites(town, s.zones, occ, s.vary, pins?.length ? { pins, reach: pinReach(set.scale), cam } : undefined, amenity);
   const context: BuildContext = {
     cam, target, z: s.zones, set, style, box, vary: s.vary, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
     parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, amenity, fit, graph: s.graph,
@@ -345,7 +363,7 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   for (const t of town.tagged) if (t.building && t.building !== 'civic' && WANT[t.building]) anchors.push({ x: t.x, y: t.y, want: WANT[t.building] * more });
   parkingSites(town, s.zones, occ, s.vary, { pins: [], reach: pinReach(set.scale), cam }, amenity, { list: anchors, avoid });
   context.ground = new Ground(town);
-  return { town, streets: s.graph, blocks, context, pinsMade: [...s.pinsMade, ...carParks, ...monuments] };
+  return { town, streets: s.graph, blocks, context, pinsMade: [...s.pinsMade, ...harbours, ...carParks, ...monuments] };
 }
 
 /**
@@ -391,10 +409,10 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   for (const a of town.landuse) if (a.cls === 'railway') ctx.laid.add(a.shape[0].pts);
   town.pools = built.pools;
   town.landuse.push(...built.landuse);
-  fieldBarns(town, ctx);
+  const works = [...farmsteads(town, ctx), ...chimneyStacks(town, ctx)];
   // Trees round churchyards and cemeteries, pinned or the town's own, before the sites set aside for them count as built on.
   const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved || a.sitePin)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
-  const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites)];
+  const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites), ...works];
   // Crossings at school gates, bus stops and park gates, and lights near fire stations and hospitals, on a copy of the street plan's.
   if (town.controls) {
     const amount = ctx.amenity ?? (() => 1);
@@ -438,7 +456,7 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
  */
 const SITE_MARKS: Partial<Record<PinKindId, [Rule, number?]>> = {
   shop: [LOD.shopfront], bus: [LOD.busStop], playground: [LOD.playground], fountain: [LOD.fountain, 6.8], statue: [LOD.fountain, 5.95],
-  football: [LOD.pitch, 58], tennis: [LOD.pitch, 26], basketball: [LOD.pitch, 30], track: [LOD.pitch, 90], fuel: [LOD.fuel],
+  football: [LOD.pitch, 58], tennis: [LOD.pitch, 26], basketball: [LOD.pitch, 30], track: [LOD.pitch, 90], fuel: [LOD.fuel], chimney: [LOD.stack],
 };
 
 /** Land a village or town lives on, and how far out from it orchards ring it, m. */

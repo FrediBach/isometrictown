@@ -16,8 +16,8 @@ import { LABELS } from '@/image-tone';
 const pic = PICTURES.gradient();
 const base: Settings = { ...structuredClone(DEFAULT_SETTINGS), source: 'image', image: pic.id, imageName: pic.name, scale: 2500, tilt: 40, power: false, sheet: 'a3' };
 const pin = (kind: PinKindId, x: number, y: number, more: Partial<ImagePin> = {}): ImagePin => ({ ...newPin(kind, [], x, y), ...more });
-/** Kinds the town provides of its own accord, as Amenities sets them; street controls follow the learnt rates instead. */
-const FACILITIES: PinKindId[] = ['worship', 'townhall', 'school', 'hospital', 'fire', 'cemetery', 'castle', 'fountain', 'statue', 'parking', 'shop', 'bus', 'fuel', 'campsite', 'playground', 'football', 'tennis', 'basketball', 'track', 'pool'];
+/** Kinds the town provides of its own accord, as Amenities sets them; street controls follow the learnt rates instead, and quarries and the station the land. */
+const FACILITIES: PinKindId[] = ['worship', 'townhall', 'school', 'hospital', 'fire', 'cemetery', 'castle', 'fountain', 'statue', 'parking', 'shop', 'bus', 'fuel', 'campsite', 'playground', 'football', 'tennis', 'basketball', 'track', 'pool', 'harbour', 'farm', 'chimney'];
 /** How many of each facility the town has where it shows. */
 function facilities(s: ReturnType<typeof imageScene>): Partial<Record<PinKindId, [number, number][]>> {
   const [x0, y0, x1, y1] = s.cam.rect;

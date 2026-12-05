@@ -16,7 +16,11 @@ export type Shape = Ring[];
  * any view; `render()` drops these once buildings are classified. A keep placed by hand records its `castlePin`;
  * `keep` marks one the town put up on ground of its own.
  */
-export type Building = { shape: Shape; h: number; min: number; guess?: boolean; context?: boolean; info?: Info; castlePin?: string; keep?: boolean };
+export type Building = {
+  shape: Shape; h: number; min: number; guess?: boolean; context?: boolean; info?: Info; castlePin?: string; keep?: boolean;
+  /** Image mode's choice of a chimney stack for a works hall: true for one, false for none. Unset, the renderer chooses by seed. */
+  stack?: boolean;
+};
 /**
  * Building tags from OpenStreetMap, at the building's centre. Image mode gives the same evidence
  * for the buildings it lays out, marked `from: 'image'` so they don't count as OSM tags.
@@ -35,6 +39,8 @@ export type Way = {
   pts: number[]; kind: WayKind; width: number; cls: string; sub?: string; service?: string; unpaved?: boolean; bridge?: boolean; oneway?: 1 | -1; streetTram?: boolean;
   /** The image pin that laid this aisle and its marked bays. */
   parkingPin?: string;
+  /** A harbour's jetty, which boats moor alongside (image mode). */
+  berths?: boolean;
 };
 /** A cable car, gondola, chair lift or drag lift. */
 export type Lift = { pts: number[]; cls: string };

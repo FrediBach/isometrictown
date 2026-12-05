@@ -129,7 +129,7 @@ function ImageSections({ picture, mask, onMask, pin, onPin, onAddPin, pinOutcome
         <MaskPanel picture={picture.picture} selected={mask} onSelect={onMask} />
       </FoldingSection>
       <FoldingSection index={3} title="Pins" summary={`${pins} ${pins === 1 ? 'pin' : 'pins'}${missed ? `, ${missed} with no room` : ''}`}>
-        <NumberSetting name="imageAmenities" label="Amenities" min={0} max={2} step={0.01} hint="How many schools, churches, shops, pitches and other facilities the town provides on its own, beside the pins. 100% is as real towns have them; at 0 the town has only what the pins ask for." />
+        <NumberSetting name="imageAmenities" label="Amenities" min={0} max={2} step={0.01} hint="How many schools, churches, shops, pitches, harbours, farms and other places the town provides on its own, beside the pins. 100% is as real towns have them; at 0 the town has only what the pins ask for." />
         <PinPanel selected={pin} onSelect={onPin} onAdd={onAddPin} outcomes={pinOutcomes} town={townSites} />
       </FoldingSection>
       <FoldingSection index={4} title="Image tone" summary={`${FORMAT.likeness(set.likeness)} likeness`}>

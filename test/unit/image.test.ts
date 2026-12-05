@@ -7,7 +7,8 @@ import { decodePicture, encodePicture, nameOf, pictureId } from '@/app/image-sto
 import { amenitiesOf, civicSites, parishChurch, parkingSites } from '@/image-amenities';
 import { rockSites } from '@/image-rock';
 import { ferryLandings } from '@/image-ferries';
-import { fieldBarns } from '@/image-buildings';
+import { farmsteads } from '@/image-works';
+import type { Target } from '@/image-read';
 import { Footprints, Ground, inShape, streetClearance } from '@/image-check';
 import { drawnAs, imageRegion, STYLE_PLACE } from '@/image';
 import { dragFocus, fitImage, toImage, toSheet } from '@/image-fit';
@@ -739,14 +740,19 @@ describe('image neighbourhood amenities', () => {
     expect(clear.cover.map(a => a.cls)).toEqual(['meadow']);
   });
 
-  test('a barn and its silo yard fit beside a field track and stay out of the next parcel', () => {
+  test("a pinned barn and its silo yard fit beside a field track, on the pin's side, and stay out of the next parcel", () => {
     const town = empty();
     const field = [{ pts: [0, 0, 200, 0, 200, 200, 0, 200], seam: new Uint8Array(4) }];
     town.cover.push({ cls: 'farmland', shape: field });
     town.ways.push({ kind: 'path', cls: 'track', width: 0, pts: [20, 100, 170, 100] });
     const z: Zones = { x0: 0, y0: 0, W: 1, H: 1, cell: 200, label: Uint8Array.of(LABELS.indexOf('field')), level: new Float32Array(1), warmth: new Float32Array(1), sp: new Int32Array(1) };
-    fieldBarns(town, { box: [0, 0, 200, 200], vary: () => 0, laid: new Footprints(), ground: new Ground(town), z });
+    const set = { ...DEFAULT_SETTINGS, source: 'image' as const, scale: 2500 };
+    const pin = { id: 'p1', kind: 'farm' as const, sx: 0, sy: 0, sr: 0, sf: 0, x: 95, y: 70 };
+    // At Amenities 0 the town adds none of its own, so the pin's is the only farm.
+    const made = farmsteads(town, { box: [0, 0, 200, 200], vary: () => 0, laid: new Footprints(), ground: new Ground(town), z, pins: [pin], set, cam: new Camera(set), target: {} as Target, style: STYLES.central, amenity: () => 0 });
+    expect(made).toEqual(['p1']);
     expect(town.tagged.map(t => t.building)).toEqual(['barn']);
+    expect(town.tagged[0].y).toBeLessThan(100);
     expect(ringArea(town.buildings[0].shape[0].pts)).toBeCloseTo(288);
     const yard = town.landuse[0];
     expect(yard.cls).toBe('farmyard');

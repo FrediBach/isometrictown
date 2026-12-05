@@ -421,18 +421,21 @@ export function sitesOf(town: Town): Partial<Record<PinKindId, [number, number][
     if (town.buildings[i]?.context) continue;
     if (t.building === 'church' || t.building === 'mosque' || t.building === 'temple') add('worship', t.x, t.y);
     else if (t.building === 'school') add('school', t.x, t.y);
+    else if (t.building === 'barn') add('farm', t.x, t.y);
   }
-  const POIS: Partial<Record<string, PinKindId>> = { town_hall: 'townhall', hospital: 'hospital', fire_station: 'fire', castle: 'castle', shop: 'shop', bus: 'bus', fuel: 'fuel', campsite: 'campsite' };
+  for (const b of town.buildings) if (b.stack) add('chimney', ...mid(b.shape[0].pts));
+  const POIS: Partial<Record<string, PinKindId>> = { town_hall: 'townhall', hospital: 'hospital', fire_station: 'fire', castle: 'castle', shop: 'shop', bus: 'bus', fuel: 'fuel', campsite: 'campsite', harbor: 'harbour' };
   const pitches: [number, number][] = [];
   for (const p of town.pois) {
     const kind = POIS[p.cls];
     if (kind) add(kind, p.x, p.y);
+    else if (p.cls === 'railway' && p.sub === 'station') add('station', p.x, p.y);
     else if (p.cls === 'pitch') {
       add(p.sub === 'tennis' || p.sub === 'basketball' ? p.sub : 'football', p.x, p.y);
       pitches.push([p.x, p.y]);
     }
   }
-  const AREAS: Partial<Record<string, PinKindId>> = { cemetery: 'cemetery', parking: 'parking', track: 'track', playground: 'playground', swimming_pool: 'pool' };
+  const AREAS: Partial<Record<string, PinKindId>> = { cemetery: 'cemetery', parking: 'parking', track: 'track', playground: 'playground', swimming_pool: 'pool', quarry: 'quarry' };
   for (const a of town.landuse) {
     const [x, y] = mid(a.shape[0].pts);
     const kind = AREAS[a.cls];

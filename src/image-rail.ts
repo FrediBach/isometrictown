@@ -12,9 +12,14 @@ import type { Building, Shape, Town, Way } from './tiles';
 type Front = { x: number; y: number; ux: number; uy: number; width: number; rank: number; parallel: boolean };
 const shapeOf = (pts: number[]): Shape => [{ pts, seam: new Uint8Array(pts.length / 2) }];
 
-/** Fit a village station to a street frontage and reserve its platform and rail approaches. */
-export function villageRailway(town: Town, cores: [number, number][], z: Zones, cam: Camera, target: Target, occ: Occupancy, streams: Shape[], vary: (x: number, y: number, salt: number) => number, housing?: () => Building[]): void {
-  if (!cores.length) return;
+/**
+ * Fit a village station to a street frontage and reserve its platform and rail approaches: near the
+ * main core, or within `pin.reach` of a station pin. Whether it found one.
+ */
+export function villageRailway(town: Town, cores: [number, number][], z: Zones, cam: Camera, target: Target, occ: Occupancy, streams: Shape[], vary: (x: number, y: number, salt: number) => number, housing?: () => Building[], pin?: { x: number; y: number; reach: number }): boolean {
+  if (!cores.length) return false;
+  // How far a frontage stands from where the station is wanted: the pin, or else the nearest core.
+  const away = pin ? (x: number, y: number) => Math.hypot(x - pin.x, y - pin.y) : (x: number, y: number) => Math.min(...cores.map(([cx, cy]) => Math.hypot(x - cx, y - cy)));
   const [left, top, right, bottom] = cam.rect;
   // Give the station a regional destination of its own. A frontage facing that
   // direction gets an earlier trial, while the land can still favour another site.
@@ -54,8 +59,8 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
         const adjacent = labelAt(z, x - ty * offset, y + tx * offset);
         return adjacent && BUILT.has(adjacent);
       })) return;
-      const distance = Math.min(...cores.map(([cx, cy]) => Math.hypot(x - cx, y - cy)));
-      if (distance > 350) return;
+      const distance = away(x, y);
+      if (distance > (pin ? pin.reach : 350)) return;
       const rank = distance + 90 * vary(x, y, 14900);
       for (const side of [-1, 1]) {
         fronts.push({ x, y, ux: -side * ty, uy: side * tx, width: w.width, rank, parallel: false });
@@ -88,7 +93,7 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
     f.rank += 85 * (1 - f.ux * dx - f.uy * dy);
     f.rank += f.parallel ? (landCost(1) + landCost(-1)) / 2 : landCost(1);
   }
-  if (!fronts.length) return;
+  if (!fronts.length) return false;
   let homes: Building[] | undefined;
   const plots = new Index();
   const ground = { obstacles, ways, segments, z, cam, target };
@@ -173,7 +178,7 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
     const span = Math.min(right - left, (bottom - top) / cam.sa) / cam.s;
     cost += Math.max(0, span * 0.65 - routeLength) * 0.9 - (parallel ? 150 : 0);
     cost += 2 * Math.max(0, Math.min(280, span * 0.55) - routeLength);
-    cost += 0.25 * Math.min(...cores.map(([cx, cy]) => Math.hypot(cx - x, cy - y)));
+    cost += (pin ? 1 : 0.25) * away(x, y);
     // The train, canopy and hall put much more ink on the sheet than open track.
     // Judge them at their projected height, including where a station straddles a tonal edge.
     const stop = [hall, ...[8, 32, 54].map(t => at(start + t, 0))];
@@ -190,7 +195,7 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
     }
     if (found >= 12) break;
   }
-  if (!best) return;
+  if (!best) return false;
   const { track, platform, access, door, building, hall, yard, forecourt, entrance } = best;
   const corridor = trackBed(track);
   town.ways.push({ kind: 'rail', cls: 'rail', sub: 'rail', width: 3, pts: track },
@@ -202,4 +207,5 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
   town.tagged.push({ x: hall[0], y: hall[1], building: 'train_station', roof: 'hipped', from: 'image' });
   town.pois.push({ x: hall[0], y: hall[1], cls: 'railway', sub: 'station' });
   for (const ring of [corridor, yard, building, forecourt, entrance]) occ.fill([ring]);
+  return true;
 }

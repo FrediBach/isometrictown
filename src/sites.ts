@@ -1057,19 +1057,27 @@ export function chimneys(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const solids: Solid[] = [];
   if (!shows(B.cam, LOD.stack) || !B.set.details) return { solids, draw: () => {} };
   for (const b of town.buildings) {
-    if (b.info?.kind !== 'industrial') continue;
+    // Image mode chooses its stacks itself; the map's halls roll for one.
+    if (b.info?.kind !== 'industrial' || b.stack === false) continue;
     const area = Math.abs(ringArea(b.shape[0].pts));
-    if (area < 1500) continue;
+    if (area < 1500 && !b.stack) continue;
     const { rect: r } = bestRect(b.shape[0].pts);
     if (!r) continue;
     const [k0, k1] = B.key(r.cx, r.cy);
     const h = (k: number) => hash(k0, k1, B.set.seed, 780 + k);
-    if (h(0) > 0.22) continue;
+    if (!b.stack && h(0) > 0.22) continue;
     const R = 1.4 + h(1) * 0.8;
-    const end = h(2) < 0.5 ? 1 : -1;
-    const x = r.cx + r.ux * end * (r.L / 2 + R + 1.5);
-    const y = r.cy + r.uy * end * (r.L / 2 + R + 1.5);
-    if (![0, 1, 2, 3, 4, 5].every((q) => free(paper, M, x + Math.cos(q) * (R + 0.4), y + Math.sin(q) * (R + 0.4)))) continue;
+    const first = h(2) < 0.5 ? 1 : -1;
+    // At one end of the hall; a stack chosen for it tries the other end too.
+    let x = 0, y = 0, end = 0;
+    for (const e of b.stack ? [first, -first] : [first]) {
+      const ex = r.cx + r.ux * e * (r.L / 2 + R + 1.5), ey = r.cy + r.uy * e * (r.L / 2 + R + 1.5);
+      if ([0, 1, 2, 3, 4, 5].every((q) => free(paper, M, ex + Math.cos(q) * (R + 0.4), ey + Math.sin(q) * (R + 0.4)))) {
+        [x, y, end] = [ex, ey, e];
+        break;
+      }
+    }
+    if (!end) continue;
     const s = newSolid();
     const H = Math.max(b.h * 2.5, 28 + h(3) * 22);
     const ring = cylinder(B, s, x, y, R * 1.25, 0, H * 0.25, false);

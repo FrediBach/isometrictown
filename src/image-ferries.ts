@@ -10,7 +10,7 @@ import type { Town, Way } from './tiles';
 type Landing = { road: Way; x: number; y: number; nx: number; ny: number; access: number[]; pier: number[]; rank: number };
 
 /** The footprint of a straight passage, including its full width. */
-function corridor(ax: number, ay: number, bx: number, by: number, width: number): number[] {
+export function corridor(ax: number, ay: number, bx: number, by: number, width: number): number[] {
   const L = Math.hypot(bx - ax, by - ay);
   return corners({ cx: (ax + bx) / 2, cy: (ay + by) / 2, ux: (bx - ax) / L, uy: (by - ay) / L, L, w: width });
 }
