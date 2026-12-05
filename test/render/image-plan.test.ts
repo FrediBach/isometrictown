@@ -5,13 +5,13 @@
 import { describe, expect, test } from 'vitest';
 import { Camera } from '@/camera';
 import { classify } from '@/classify';
-import { drawnAs, imageRegion, imageScene, plausibility, type Scene } from '@/image';
+import { drawnAs, imageRegion, imageScene, planOf, plausibility, type Scene } from '@/image';
 import { centre, meet } from '@/image-check';
 import { fitImage, toImage } from '@/image-fit';
 import { readImage } from '@/image-read';
 import { streetRules } from '@/image-streets';
 import { BUILT, LABELS } from '@/image-tone';
-import { labelAt, zone } from '@/image-zones';
+import { labelAt, WORKS_SHARE, zone } from '@/image-zones';
 import { reachHeight } from '@/render';
 import { STYLES } from '@/styles';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
@@ -208,7 +208,8 @@ describe('the town', () => {
       return r < 0.16 ? [45, 128, 214] : r < 0.29 ? [86, 76, 73] : [182, 206, 145];
     });
     const roads = new Set<string>(), rails = new Set<string>();
-    for (const seed of [1, 2, 3, 5]) {
+    // A dozen seeds, so that three ways out among them is the rule, not the luck of a few draws.
+    for (let seed = 1; seed <= 12; seed++) {
       const { cam, town } = imageScene(lake, { ...base, image: lake.id, sheet: 'a3', scale: 2750, bearing: 35, seed });
       const [l, t, r, b] = cam.rect;
       const edges: [number, number, number, number][] = [[l, t, r, t], [r, t, r, b], [r, b, l, b], [l, b, l, t]];
@@ -281,6 +282,23 @@ describe('zoning', () => {
       }
     }
     expect(right / total).toBeGreaterThan(0.95);
+  });
+
+  test('a town has about the share of industry real towns have, and the picture keeps its water', () => {
+    const ramp = PICTURES.gradient();
+    for (const scale of [2500, 5000]) {
+      const set = drawnAs({ ...base, image: ramp.id, sheet: 'a3', scale });
+      const cam = new Camera(set);
+      const target = readImage(ramp, set, cam.rect);
+      const zones = zone(target, set, cam, cam.region(reachHeight(set)));
+      const { shares } = planOf({ zones, target, cam, set });
+      const share = (labels: string[]) => LABELS.reduce((a, l, k) => a + (labels.includes(l) ? shares[k] : 0), 0);
+      const industry = share(['works']) / share([...BUILT]);
+      expect(industry, `1:${scale}`).toBeGreaterThan(WORKS_SHARE / 2);
+      expect(industry, `1:${scale}`).toBeLessThan(2 * WORKS_SHARE);
+      // The ramp's river stays water: industry takes built land only.
+      expect(share(['water']), `1:${scale}`).toBeGreaterThan(0.02);
+    }
   });
 
   test('specks smaller than a patch can be are absorbed', () => {

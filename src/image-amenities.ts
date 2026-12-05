@@ -332,11 +332,11 @@ const SITE_AXES = Array.from({ length: 8 }, (_, i) => ({ ux: Math.cos(i * Math.P
 
 /**
  * Look for clear ground within walking distance. Recreation sites favour the park the pin points to.
- * A way to lie (`ux`, `uy`) is tried first; with `score`, the best-scoring way the nearest clear
- * ground allows is taken instead of the first.
+ * A way to lie (`ux`, `uy`) is tried first, or with `keep` alone; with `score`, the best-scoring way
+ * the nearest clear ground allows is taken instead of the first.
  */
 function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pin: { x: number; y: number; kind: PinKindId; ux?: number; uy?: number }, reach: number,
-    grounds: Footprints, suitable: (q: number[]) => boolean, [half, deep]: readonly [number, number], score?: (q: number[]) => number): number[] | undefined {
+    grounds: Footprints, suitable: (q: number[]) => boolean, [half, deep]: readonly [number, number], score?: (q: number[]) => number, keep = false): number[] | undefined {
   const parks = pin.kind === 'cemetery' ? [] : town.green;
   const host = parks.find(a => inShape(a, pin.x, pin.y));
   const vicinity = new Index();
@@ -359,7 +359,7 @@ function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pi
   const first = pin.ux !== undefined && pin.uy !== undefined ? [{ ux: pin.ux, uy: pin.uy }] : [];
   for (const s of candidates) {
     if (edge && s.rank > edge.rank) break;
-    const axes = [...first, ...(s.ux === 1 && s.uy === 0 ? SITE_AXES : [s, ...SITE_AXES])];
+    const axes = keep && first.length ? first : [...first, ...(s.ux === 1 && s.uy === 0 ? SITE_AXES : [s, ...SITE_AXES])];
     let best: number[] | undefined, most = -Infinity;
     for (const { ux, uy } of axes) {
       const q = corners({ cx: s.x, cy: s.y, ux, uy, L: half * 2, w: deep * 2 });
@@ -577,7 +577,10 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
       const fit = ctx.fit, w = fit?.weight(x, y) ?? 0;
       const score = fit && w > 0 ? (q: number[]) => w * fit.fit(kind, q) : undefined;
       let q: number[] | undefined;
-      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind, ux, uy }, FROM_CUES.has(cand) ? size[1] : 90, grounds, suitable, size, score))) break;
+      const cue = FROM_CUES.has(cand);
+      // A field the picture shows keeps its way at any size that fits before it is turned.
+      if (cue && ux !== undefined) for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind, ux, uy }, size[1], grounds, suitable, size, score, true))) break;
+      if (!q) for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind, ux, uy }, cue ? size[1] : 90, grounds, suitable, size, score))) break;
       if (!q) return false;
       add(q);
       grounds.add(q);

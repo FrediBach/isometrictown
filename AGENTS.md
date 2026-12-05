@@ -14,7 +14,7 @@ npm run doctor   # React Doctor; run after changing React code
 npm run lod      # LOD lab: draws test places at 1:500–1:8000 and scores wasted ink (docs/lod.md)
 npm run likeness # likeness lab: image mode on test pictures, scored against them (docs/testing.md)
 npm run calibrate  # measures what each image-mode zone lays down at each scale and tilt, for MATERIALS in src/image-tone.ts (--sites: each kind of site, for SITE_MATERIALS)
-npm run adjacency  # labels real places with image-mode zones and learns which border which, for src/image-adjacency-data.ts
+npm run adjacency  # labels real places with image-mode zones and learns which border which and how much ground each takes, for src/image-adjacency-data.ts
 npm run floorplans # learns the footprint plans each image-mode zone builds from real places, for src/image-floorplan-data.ts
 npm run junctions  # learns how real junctions are controlled (roundabouts, signals) and where people cross, for src/image-junction-data.ts
 npm test         # unit tests and golden drawings, offline, ~15 s (docs/testing.md)
