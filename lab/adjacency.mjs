@@ -129,16 +129,20 @@ if (write && !only) {
   const r1 = (v) => Number(v.toFixed(1));
   const rows = LABELS.map((_, a) => `  [${LABELS.map((_, b) => r1(pairs[a * K + b])).join(', ')}],`).join('\n');
   const file = `/**
- * Which zone labels border which in real towns, measured by \`npm run adjacency -- --write\` on
- * ${results.length} places (lab/adjacency-places.ts), ${new Date().toISOString().slice(0, 10)}. Generated: don't edit by hand.
+ * Which zone labels border which in real towns, and how much ground each takes, measured by
+ * \`npm run adjacency -- --write\` on ${results.length} places (lab/adjacency-places.ts), ${new Date().toISOString().slice(0, 10)}.
+ * Generated: don't edit by hand.
  *
  * \`PAIRS[a][b]\` is the boundary between labels a and b, per 1,000 cell sides of boundary in
- * each place, summed over the places, so every place counts the same. Labels run as in \`LABELS\`.
+ * each place, summed over the places, so every place counts the same. \`AREAS[a]\` is the ground
+ * label a takes, per 1,000 cells of each place's labelled ground, summed the same way. Labels run
+ * as in \`LABELS\`.
  */
 export const PLACES = ${results.length};
 export const PAIRS: number[][] = [
 ${rows}
 ];
+export const AREAS: number[] = [${LABELS.map((_, k) => r1(cells[k])).join(', ')}];
 `;
   writeFileSync(path.join(root, 'src', 'image-adjacency-data.ts'), file);
   console.log('\nWrote src/image-adjacency-data.ts');

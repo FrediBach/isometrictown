@@ -1,9 +1,12 @@
 /**
- * Which zone labels border which in real towns, measured by `npm run adjacency -- --write` on
- * 60 places (lab/adjacency-places.ts), 2026-11-18. Generated: don't edit by hand.
+ * Which zone labels border which in real towns, and how much ground each takes, measured by
+ * `npm run adjacency -- --write` on 60 places (lab/adjacency-places.ts), 2026-12-05.
+ * Generated: don't edit by hand.
  *
  * `PAIRS[a][b]` is the boundary between labels a and b, per 1,000 cell sides of boundary in
- * each place, summed over the places, so every place counts the same. Labels run as in `LABELS`.
+ * each place, summed over the places, so every place counts the same. `AREAS[a]` is the ground
+ * label a takes, per 1,000 cells of each place's labelled ground, summed the same way. Labels run
+ * as in `LABELS`.
  */
 export const PLACES = 60;
 export const PAIRS: number[][] = [
@@ -22,3 +25,4 @@ export const PAIRS: number[][] = [
   [1276.3, 2629.5, 31.4, 310.2, 141, 1723.7, 52.7, 117.8, 889.4, 7933.9, 573.6, 8682.4, 0, 2247.9],
   [149.8, 1104.3, 0, 7, 0, 163.1, 0, 20, 176.4, 278.4, 38.2, 112.5, 2247.9, 0],
 ];
+export const AREAS: number[] = [4899.9, 1052.5, 61.5, 3569.7, 1612, 1929.8, 181.5, 3687.4, 3265.3, 12001.5, 2740.8, 8117.5, 14084.9, 2795.8];

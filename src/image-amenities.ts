@@ -558,14 +558,19 @@ function townRecreation(town: Town, ctx: AmenityContext, grounds: Footprints, su
     else if (a.cls === 'track') of('track').push([x, y]);
   }
   for (const p of town.pois) if (p.cls === 'pitch' && (p.sub === 'football' || p.sub === 'tennis' || p.sub === 'basketball')) of(p.sub).push([p.x, p.y]);
-  const near = (kind: SiteKind, x: number, y: number, d: number) => of(kind).some(([a, b]) => Math.hypot(a - x, b - y) < d);
+  /** How far a point lies from the nearest site of a kind, m. */
+  const gap = (kind: SiteKind, x: number, y: number) => of(kind).reduce((m, [a, b]) => Math.min(m, Math.hypot(a - x, b - y)), Infinity);
   const big = town.green.filter(g => Math.abs(ringArea(g[0].pts)) >= 10000).map(g => centre(g[0].pts));
   const draw = (e: number, s: Settlement, salt: number) => Math.floor(e) + (ctx.vary(...s.core, salt) < e % 1 ? 1 : 0);
   /** Put up to `wanted` sites of a kind at the best of `cands`, each trying its sizes largest first, and say where each stood. */
   const place = (kind: SiteKind, cands: Cand[], wanted: number, sizes: (readonly [number, number])[], spacing: number, add: (q: number[]) => void = (q) => addSite(town, kind, q, ...centre(q), undefined, true), least = -Infinity) => {
     let tries = 8;
     const stood: number[][] = [];
-    if (wanted > 0) choose(cands, ([x, y, v]) => (near(kind, x, y, apart(spacing, amount(x, y))) ? -1 : v), (cand) => {
+    // Too near another site of the kind, a candidate comes last, and the farther from it the sooner.
+    if (wanted > 0) choose(cands, ([x, y, v]) => {
+      const d = gap(kind, x, y), far = apart(spacing, amount(x, y));
+      return d < far ? -1 + d / far : v;
+    }, (cand) => {
       if (tries-- <= 0) return false;
       const [x, y, , ux, uy] = cand;
       // Turned the way that fits the picture best, where it counts.

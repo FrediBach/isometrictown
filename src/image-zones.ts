@@ -13,7 +13,7 @@
 import type { Camera } from './camera';
 import { pointInRing } from './geo';
 import { learnCompat } from './image-adjacency';
-import { PAIRS } from './image-adjacency-data';
+import { AREAS, PAIRS } from './image-adjacency-data';
 import { DARKEST, type Target } from './image-read';
 import { blur, BUILT, chromaWeight, LABELS, lightnessAt, materialColour, type Label } from './image-tone';
 import type { Settings } from './settings';
@@ -95,6 +95,29 @@ const MAX_AREA: Partial<Record<Label, number>> = { allot: 5, plaza: SQUARE_AREA 
 const MIN_WIDTH: Partial<Record<Label, number>> = { towers: 50, works: 40, blocks: 28, suburb: 22, rows: 14, old: 14 };
 
 const L = (name: Label) => LABELS.indexOf(name);
+/** Industry's share of built land in real towns, as the adjacency lab measured it. */
+export const WORKS_SHARE = AREAS[L('works')] / LABELS.reduce((a, l, k) => a + (BUILT.has(l) ? AREAS[k] : 0), 0);
+/**
+ * Industry draws lighter than any housing, so it is a close call against suburbs in pale parts of
+ * town and a picture would give it all or nothing. Zoning makes it cheaper or dearer by one amount
+ * across town, more by the water, until industry takes between `WORKS_SHARE` and twice it of the
+ * built land the drawing shows. The amount is at most `SHARE_PULL` ΔE, weighed as the other priors
+ * are by Likeness, and found in `SHARE_STEPS` halvings. Town is where housing covers at least
+ * `TOWN_HOUSING` of the land within `URBAN_RADIUS`, fading out below it, and away from its cores.
+ */
+const SHARE_PULL = 0.04;
+const SHARE_PUSH = 0.08;
+const SHARE_STEPS = 8;
+const TOWN_HOUSING = 0.4;
+/** Industry keeps out of the town's cores: not drawn within the first distance of one, m, and fully beyond the second. */
+const INDUSTRY_CORE = [200, 500];
+/** Water within about this far, m, makes ground waterside, where industry is drawn twice as strongly. */
+const WATERSIDE = 120;
+/**
+ * Ground industry may be drawn onto: built land other than the old town, so the share changes what
+ * the town is built as, never where the town is or the open land round it.
+ */
+const INDUSTRY_GROUND = new Set<Label>(['works', 'suburb', 'rows', 'blocks', 'towers']);
 const GREEN = new Set<Label>(['meadow', 'field', 'park', 'allot', 'wood']);
 const DENSE = new Set<Label>(['old', 'blocks', 'towers']);
 /** Pairs of built labels and how badly they sit side by side. */
@@ -185,6 +208,8 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   const liftOf = (l: Label) => lifts.indexOf((HEIGHT[l] ?? 0) / 2);
   const lab = new Float32Array(n * 3);
   const weight = new Float32Array(n);
+  // Whether each cell shows on the sheet, so shares can be read over the drawing rather than the whole plan.
+  const shown = new Uint8Array(n);
   const dark = new Float32Array(n);
   const edge = new Float32Array(n);
   const reach = Math.max(0, Math.ceil((cell * cam.s) / target.cell / 2));
@@ -205,6 +230,8 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
         lab[c * 3 + 2] = target.b[t];
       }
       weight[c] = target.weight[t];
+      const sx = cam.sx(x, y), sy = cam.sy(x, y, 0);
+      shown[c] = sx >= target.x0 && sy >= target.y0 && sx < target.x0 + target.W * target.cell && sy < target.y0 + target.H * target.cell ? 1 : 0;
       dark[c] = weight[c] * (1 - target.tone[t]);
       // An edge anywhere under the cell counts: edges are thin and cells aren't.
       let e = 0;
@@ -228,6 +255,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   const area = new Float32Array(count);
   const spLab = lifts.map(() => new Float32Array(count * 3));
   const spWeight = new Float32Array(count);
+  const spShown = new Float32Array(count);
   const spUrban = new Float32Array(count);
   const spLike = new Float32Array(count);
   const spNb = new Float32Array(count);
@@ -243,6 +271,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
       const c = j * W + i, s = sp[c];
       area[s]++;
       spWeight[s] += weight[c];
+      spShown[s] += shown[c];
       spUrban[s] += urban[c];
       spLike[s] += likeAt ? likeAt(x, y) : likeness;
       if (nbAt) spNb[s] += nbAt(x, y);
@@ -420,6 +449,10 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   // Greedy by data, then iterated conditional modes with the neighbours, in a fixed order.
   const WATER = L('water');
   const SAND = L('sand');
+  const WORKS = L('works');
+  // What industry's share adds to its cost where it is drawn (below): settling counts it, while
+  // clean-up's choice of a patch's next best label doesn't, so nothing merges into industry for it.
+  const bonus = new Float32Array(count);
   const label = new Uint8Array(count);
   for (let s = 0; s < count; s++) {
     let best = 0;
@@ -429,7 +462,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   // Sand comes only after, along real water (below).
   const cost = (s: number, k: number) => {
     if (k === SAND) return Infinity;
-    let c = data[s * K + k];
+    let c = data[s * K + k] - (k === WORKS ? bonus[s] : 0);
     if (nbAt) {
       for (const [t, w, , mix] of nbrs[s]) {
         const i = k * K + label[t];
@@ -438,7 +471,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
     } else for (const [t, w] of nbrs[s]) c += w * pairCost[k * K + label[t]];
     return c;
   };
-  const settle = (no?: Set<number>) => {
+  const settle = (no?: Set<number>, may?: (s: number, k: number) => boolean) => {
     // After the first sweep a cost can change only where a neighbour changed its label.
     const dirty = new Uint8Array(count).fill(1);
     for (let round = 0; round < 12; round++) {
@@ -450,7 +483,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
         let bc = cost(s, best);
         for (let k = 0; k < K; k++) {
           // Neighbours only add cost, so the data cost alone can rule a label out.
-          if (k === label[s] || data[s * K + k] >= bc - 1e-9 || no?.has(k)) continue;
+          if (k === label[s] || data[s * K + k] - (k === WORKS ? bonus[s] : 0) >= bc - 1e-9 || no?.has(k) || (may && !may(s, k))) continue;
           const c = cost(s, k);
           if (c < bc - 1e-9) {
             bc = c;
@@ -497,6 +530,8 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   }
   // The urban gradient: find the cores, then make density fall away from them, and settle again.
   const cores = coresOf(label, nbrs, area, sp, W, (CORE_MIN * 10000) / (cell * cell));
+  /** How far each superpixel lies from the nearest core, m. */
+  const fromCore = new Float32Array(count).fill(Infinity);
   if (cores.length) {
     const cx = new Float32Array(count);
     const cy = new Float32Array(count);
@@ -507,6 +542,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
     for (let s = 0; s < count; s++) {
       let d = Infinity;
       for (const [x, y] of cores) d = Math.min(d, Math.hypot(cx[s] / area[s] - x, cy[s] / area[s] - y) * cell);
+      fromCore[s] = d;
       for (const [l, [c, free]] of Object.entries(CORE_COST) as [Label, [number, number]][]) data[s * K + L(l)] += priorOf(s) * c * Math.max(0, Math.min(1, (d - free) / CORE_FADE));
     }
     settle();
@@ -562,6 +598,93 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
     }
   };
 
+  /**
+   * Built land too narrow to build on is opened away: per label (or only `only`), the cells at
+   * least half the width from its edge, grown back by as much; superpixels mostly outside that
+   * take their next best label.
+   */
+  const openNarrow = (only?: number) => {
+    const cellLabel = new Uint8Array(n);
+    for (let c = 0; c < n; c++) cellLabel[c] = label[sp[c]];
+    const keep = new Uint8Array(n);
+    for (const [l, width] of Object.entries(MIN_WIDTH) as [Label, number][]) {
+      const k = L(l);
+      const r = width / 2 / cell;
+      if (r < 1 || !label.includes(k) || (only !== undefined && k !== only)) continue;
+      const core = distanceIn(cellLabel, k, W, H);
+      for (let c = 0; c < n; c++) core[c] = core[c] >= r ? 0 : Infinity;
+      chamferDistance(core, W, H);
+      for (let c = 0; c < n; c++) if (cellLabel[c] === k && core[c] <= r) keep[c] = 1;
+    }
+    const kept = new Float32Array(count);
+    for (let c = 0; c < n; c++) if (keep[c]) kept[sp[c]]++;
+    let opened = 0;
+    for (let s = 0; s < count; s++) {
+      const k = label[s];
+      if ((only !== undefined && k !== only) || MIN_WIDTH[LABELS[k]] === undefined || MIN_WIDTH[LABELS[k]]! / 2 / cell < 1 || kept[s] >= area[s] * 0.5) continue;
+      let best = -1;
+      for (let o = 0; o < K; o++) if (o !== SAND && o !== k && o !== WATER && (best < 0 || data[s * K + o] < data[s * K + best])) best = o;
+      label[s] = best;
+      opened++;
+    }
+    if (opened) mergeSmall();
+  };
+
+  // Industry towards the share of built land real towns give it (see `SHARE_PULL`), read over the drawing.
+  const industry = () => {
+    let w = 0, b = 0;
+    for (let s = 0; s < count; s++) {
+      if (!BUILT.has(LABELS[label[s]])) continue;
+      b += spShown[s];
+      if (label[s] === WORKS) w += spShown[s];
+    }
+    return b > 0 ? w / b : NaN;
+  };
+  const start = label.slice();
+  mergeSmall();
+  openNarrow(WORKS);
+  const before = industry();
+  const short = before < WORKS_SHARE;
+  if (short || before > 2 * WORKS_SHARE) {
+    const town = nearby(start, sp, area, W, H, URBAN_RADIUS / cell, (k) => k !== WORKS && BUILT.has(LABELS[k]));
+    const water = nearby(start, sp, area, W, H, WATERSIDE / cell, (k) => k === WATER);
+    const [inner, outer] = INDUSTRY_CORE;
+    const pull = Float32Array.from(town, (near, s) => (INDUSTRY_GROUND.has(LABELS[start[s]])
+      ? priorOf(s) * Math.min(1, near / TOWN_HOUSING) * Math.max(0, Math.min(1, (fromCore[s] - inner) / (outer - inner))) * (1 + Math.min(1, water[s] / 0.2))
+      : 0));
+    // Only built land changes, to industry or back, or from industry when there is too much of it,
+    // so water, parks and the town's edge stay where the picture put them.
+    const may = short ? (s: number, k: number) => pull[s] > 0 && (k === WORKS || k === start[s]) : (s: number) => start[s] === WORKS;
+    // Each try settles with the pull, then cleans up as the plan will, so the share read is the
+    // one it keeps: scraps and strips of industry too small or narrow to build on go.
+    const at = (amount: number) => {
+      for (let s = 0; s < count; s++) bonus[s] = amount * pull[s];
+      label.set(start);
+      settle(undefined, may);
+      mergeSmall();
+      openNarrow(WORKS);
+      return industry();
+    };
+    // Halve towards the edge of the band it starts outside, from whichever side, or take the limit
+    // if even that falls short. Where a little more pull flips a broad pale patch at once, the edge
+    // lies between two plans, and the one nearer the band wins.
+    const goal = short ? WORKS_SHARE : 2 * WORKS_SHARE;
+    const off = (v: number) => Math.max(0, WORKS_SHARE - v, v - 2 * WORKS_SHARE);
+    let lo = short ? 0 : -SHARE_PUSH, hi = short ? SHARE_PULL : 0;
+    let below = short ? before : NaN, above = short ? NaN : before;
+    if (short && (above = at(hi)) < goal) lo = hi;
+    else if (!short && (below = at(lo)) > goal) hi = lo;
+    else {
+      for (let i = 0; i < SHARE_STEPS; i++) {
+        const mid = (lo + hi) / 2;
+        const v = at(mid);
+        if (v < goal || (!short && v <= goal)) [lo, below] = [mid, v];
+        else [hi, above] = [mid, v];
+      }
+    }
+    at(lo === hi || off(below) <= off(above) ? lo : hi);
+  }
+
   mergeSmall();
   // Patches too large for their kind keep as much as they may round the part that suits them
   // best, grown outwards; the rest takes the next best label, and small leftovers merge again.
@@ -611,35 +734,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
       mergeSmall();
     }
   }
-  // Built land too narrow to build on is opened away: per label, the cells at least half the
-  // width from its edge, grown back by as much; superpixels mostly outside that take their next
-  // best label.
-  {
-    const cellLabel = new Uint8Array(n);
-    for (let c = 0; c < n; c++) cellLabel[c] = label[sp[c]];
-    const keep = new Uint8Array(n);
-    for (const [l, width] of Object.entries(MIN_WIDTH) as [Label, number][]) {
-      const k = L(l);
-      const r = width / 2 / cell;
-      if (r < 1 || !label.includes(k)) continue;
-      const core = distanceIn(cellLabel, k, W, H);
-      for (let c = 0; c < n; c++) core[c] = core[c] >= r ? 0 : Infinity;
-      chamferDistance(core, W, H);
-      for (let c = 0; c < n; c++) if (cellLabel[c] === k && core[c] <= r) keep[c] = 1;
-    }
-    const kept = new Float32Array(count);
-    for (let c = 0; c < n; c++) if (keep[c]) kept[sp[c]]++;
-    let opened = 0;
-    for (let s = 0; s < count; s++) {
-      const k = label[s];
-      if (MIN_WIDTH[LABELS[k]] === undefined || MIN_WIDTH[LABELS[k]]! / 2 / cell < 1 || kept[s] >= area[s] * 0.5) continue;
-      let best = -1;
-      for (let o = 0; o < K; o++) if (o !== SAND && o !== k && o !== WATER && (best < 0 || data[s * K + o] < data[s * K + best])) best = o;
-      label[s] = best;
-      opened++;
-    }
-    if (opened) mergeSmall();
-  }
+  openNarrow();
   // Water no more than a superpixel across is opened away, unless the image draws its banks: a
   // chain of water along a smooth band of tone is no river. Water stays where some of it is
   // surrounded by water, or edged by the image, and grows back one step from there.
@@ -897,6 +992,20 @@ export function slic(lab: Float32Array, W: number, H: number, S: number): Int32A
     if (queue.length < min && touching >= 0) for (const c of queue) out[c] = touching;
     else next++;
   }
+  return out;
+}
+
+/**
+ * For each superpixel, the share of the land round it (a Gaussian of `sigma` cells) whose label
+ * passes `is`, by the labels it has now.
+ */
+function nearby(label: Uint8Array, sp: Int32Array, area: Float32Array, W: number, H: number, sigma: number, is: (k: number) => boolean): Float32Array {
+  const v = new Float32Array(W * H);
+  for (let c = 0; c < v.length; c++) v[c] = is(label[sp[c]]) ? 1 : 0;
+  blur(v, W, H, sigma);
+  const out = new Float32Array(area.length);
+  for (let c = 0; c < v.length; c++) out[sp[c]] += v[c];
+  for (let s = 0; s < out.length; s++) out[s] /= area[s];
   return out;
 }
 
