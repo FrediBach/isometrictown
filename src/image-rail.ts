@@ -9,14 +9,22 @@ import { walk } from './streets';
 import { place, rect } from './infra';
 import type { Building, Shape, Town, Way } from './tiles';
 
+/** A pinned end is honoured where the line leaves the sheet within this of it, m, or this far on paper, mm, where that is more. */
+const RAIL_END_NEAR = 60;
+const RAIL_END_MM = 6;
+
 type Front = { x: number; y: number; ux: number; uy: number; width: number; rank: number; parallel: boolean };
 const shapeOf = (pts: number[]): Shape => [{ pts, seam: new Uint8Array(pts.length / 2) }];
 
+/** Where rail pins want the line to cross the edge of the drawing (ground metres), and the ids of those the line honours. */
+export type RailEnds = { pins: { id: string; x: number; y: number }[]; made: string[] };
+
 /**
  * Fit a village station to a street frontage and reserve its platform and rail approaches: near the
- * main core, or within `pin.reach` of a station pin. Whether it found one.
+ * main core, or within `pin.reach` of a station pin. Rail pins (`ends`, the first two) set where the
+ * line leaves the sheet; two make a through station between them. Whether it found one.
  */
-export function villageRailway(town: Town, cores: [number, number][], z: Zones, cam: Camera, target: Target, occ: Occupancy, streams: Shape[], vary: (x: number, y: number, salt: number) => number, housing?: () => Building[], pin?: { x: number; y: number; reach: number }): boolean {
+export function villageRailway(town: Town, cores: [number, number][], z: Zones, cam: Camera, target: Target, occ: Occupancy, streams: Shape[], vary: (x: number, y: number, salt: number) => number, housing?: () => Building[], pin?: { x: number; y: number; reach: number }, ends?: RailEnds): boolean {
   if (!cores.length) return false;
   // How far a frontage stands from where the station is wanted: the pin, or else the nearest core.
   const away = pin ? (x: number, y: number) => Math.hypot(x - pin.x, y - pin.y) : (x: number, y: number) => Math.min(...cores.map(([cx, cy]) => Math.hypot(x - cx, y - cy)));
@@ -25,6 +33,11 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
   // direction gets an earlier trial, while the land can still favour another site.
   const destination = 2 * Math.PI * vary(...cores[0], 14985);
   const dx = Math.cos(destination), dy = Math.sin(destination);
+  const goals = ends?.pins.slice(0, 2).map(p => [p.x, p.y] as [number, number]) ?? [];
+  /** How well a line leaving a frontage along `u` heads for a goal: 0 straight at it, 2 away from it. */
+  const off = (f: Front, ux: number, uy: number, [gx, gy]: [number, number]) => 1 - (ux * (gx - f.x) + uy * (gy - f.y)) / Math.max(1, Math.hypot(gx - f.x, gy - f.y));
+  /** Which goal each way out of a parallel frontage takes, forward and back, by how well each heads for it. */
+  const pairing = (f: Front): [number, number] => goals.length < 2 || off(f, f.ux, f.uy, goals[0]) + off(f, -f.ux, -f.uy, goals[1]) <= off(f, f.ux, f.uy, goals[1]) + off(f, -f.ux, -f.uy, goals[0]) ? [0, 1] : [1, 0];
   const obstacles = new Footprints();
   for (const shape of [...town.water, ...streams, ...town.green, ...town.wood, ...town.plazas, ...town.landuse.filter(a => a.cls === 'parking').map(a => a.shape)])
     obstacles.add(shape[0].pts);
@@ -90,7 +103,12 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
       }
       return best;
     };
-    f.rank += 85 * (1 - f.ux * dx - f.uy * dy);
+    if (!goals.length) f.rank += 85 * (1 - f.ux * dx - f.uy * dy);
+    else if (goals.length === 1) f.rank += 85 * (f.parallel ? Math.min(off(f, f.ux, f.uy, goals[0]), off(f, -f.ux, -f.uy, goals[0])) : off(f, f.ux, f.uy, goals[0]));
+    else {
+      const [a, b] = pairing(f);
+      f.rank += f.parallel ? 85 * (off(f, f.ux, f.uy, goals[a]) + off(f, -f.ux, -f.uy, goals[b])) / 2 : 1e6;
+    }
     f.rank += f.parallel ? (landCost(1) + landCost(-1)) / 2 : landCost(1);
   }
   if (!fronts.length) return false;
@@ -99,8 +117,14 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
   const ground = { obstacles, ways, segments, z, cam, target };
   fronts.sort((a, b) => a.rank - b.rank);
   type Site = { track: number[]; platform: number[]; access: number[]; door: number[]; building: number[]; hall: number[]; yard: number[]; forecourt: number[]; entrance: number[] };
-  let best: Site | undefined, bestCost = Infinity, tried = 0, found = 0;
-  for (const { x, y, ux, uy, width, parallel } of fronts) {
+  let best: Site | undefined, bestCost = Infinity, bestMisses = Infinity, tried = 0, found = 0;
+  const near = Math.max(RAIL_END_NEAR, RAIL_END_MM / cam.s);
+  // Pinned ends make good sites rarer, so more are looked at.
+  const tries = goals.length ? 200 : 80, enough = goals.length ? 30 : 12;
+  for (const front of fronts) {
+    const { x, y, ux, uy, width, parallel } = front;
+    // Two rail pins need a through station, with a way out each side.
+    if (goals.length >= 2 && !parallel) continue;
     const at = (a: number, b: number) => [x + ux * a - uy * b, y + uy * a + ux * b];
     const strip = (a: number, b: number, lo: number, hi: number) => place(x, y, ux, uy, rect(a, b, lo, hi));
     const start = parallel ? 0 : width / 2 + 6, platformEnd = start + 62;
@@ -121,7 +145,7 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
     if (!occ.allows(building, 0) || streets.touches(building) || obstacles.touches(building)) continue;
     const heading = Math.atan2(uy, ux);
     const throat = at(platformEnd + 1, 0);
-    if (++tried > 80) break;
+    if (++tried > tries) break;
     const bearing = (direction: number, aimFor: number, salt: number) => {
       // Serve a neighbouring settlement in the forward sector when there is one.
       const choice = vary(x, y, salt) - 0.5;
@@ -135,13 +159,20 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
       }
       return aim;
     };
-    const approach = railApproach(ground, throat[0], throat[1], heading, bearing(heading, destination, 14901));
+    // The goals each way out: the pinned ends, paired forward and back, or one end on the way it suits.
+    let ahead: [number, number] | undefined, behind: [number, number] | undefined;
+    if (goals.length >= 2) [ahead, behind] = pairing(front).map(k => goals[k]);
+    else if (goals.length === 1) {
+      if (!parallel || off(front, ux, uy, goals[0]) <= off(front, -ux, -uy, goals[0])) ahead = goals[0];
+      else behind = goals[0];
+    }
+    const approach = railApproach(ground, throat[0], throat[1], heading, bearing(heading, destination, 14901), ahead);
     if (!approach) continue;
     const track: number[] = [];
     if (parallel) {
       const rear = at(start, 0);
       const other = railApproach(ground, rear[0], rear[1], heading + Math.PI,
-        bearing(heading + Math.PI, destination + Math.PI, 14902));
+        bearing(heading + Math.PI, destination + Math.PI, 14902), behind);
       if (!other) continue;
       for (let i = other.length - 2; i >= 0; i -= 2) track.push(other[i], other[i + 1]);
     } else track.push(...at(start, 0));
@@ -184,19 +215,35 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
     const stop = [hall, ...[8, 32, 54].map(t => at(start + t, 0))];
     for (const [px, py] of stop) cost += 230 * (toneAt(target, cam.sx(px, py), cam.sy(px, py, 3)) ?? 1);
     const ex = track.at(-2)! - x, ey = track.at(-1)! - y;
-    cost += 170 * (1 - (ex * dx + ey * dy) / Math.max(1, Math.hypot(ex, ey)));
+    if (!goals.length) cost += 170 * (1 - (ex * dx + ey * dy) / Math.max(1, Math.hypot(ex, ey)));
+    // A pinned end costs by how far from it the line leaves the sheet, and a site that leaves
+    // near more of them wins whatever it costs.
+    let misses = 0;
+    for (const goal of [ahead, behind]) if (goal) {
+      const [tx, ty] = goal === ahead ? [track.at(-2)!, track.at(-1)!] : [track[0], track[1]];
+      const gap = Math.hypot(tx - goal[0], ty - goal[1]);
+      cost += 4 * gap;
+      if (gap >= near) misses++;
+    }
     found++;
     const platform = [...at(start + 2, 4.3), ...at(platformEnd, 4.3)];
     const access = parallel ? [...at(32, width / 2 + 20), ...at(32, 4.3)] : [x, y, ...at(start + 2, 4.3)];
-    if (cost < bestCost) {
+    if (misses < bestMisses || misses === bestMisses && cost < bestCost) {
       bestCost = cost;
+      bestMisses = misses;
       best = { track, platform, access, door: [...at(start + 17, 4.3), ...at(start + 17, 8)], building, hall, yard, forecourt,
         entrance: strip(start + 16, start + 18, 6, 8) };
     }
-    if (found >= 12) break;
+    // With pins, keep looking until a site's line leaves the sheet near every one.
+    if (found >= enough && bestMisses === 0) break;
   }
   if (!best) return false;
   const { track, platform, access, door, building, hall, yard, forecourt, entrance } = best;
+  // A rail pin is honoured where an end of the line leaves the sheet near it.
+  if (ends) {
+    for (const p of ends.pins.slice(0, 2))
+      if ([[track[0], track[1]], [track.at(-2)!, track.at(-1)!]].some(([tx, ty]) => Math.hypot(tx - p.x, ty - p.y) < near)) ends.made.push(p.id);
+  }
   const corridor = trackBed(track);
   town.ways.push({ kind: 'rail', cls: 'rail', sub: 'rail', width: 3, pts: track },
     { kind: 'path', cls: 'path', sub: 'platform', width: 3.6, pts: platform },

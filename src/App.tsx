@@ -14,7 +14,7 @@ import { TitleBlock } from './components/title-block';
 import { fitImage, type Placed } from './image-fit';
 import type { MaskEditing } from './components/mask-editor';
 import type { PinEditing } from './components/pin-layer';
-import { newPin, PIN_KINDS, PINS_MAX, type PinKindId, type PinOutcomes, type TownSite } from './image-pins';
+import { edgeStart, isEdge, newPin, PIN_KINDS, PINS_MAX, type PinKindId, type PinOutcomes, type TownSite } from './image-pins';
 import { recolor } from './plot';
 import { layout, panelCount, panelName, panelSvg } from './panels';
 import type { Settings } from './settings';
@@ -46,7 +46,7 @@ function imageViews(set: Settings, picture: PictureState, rect: [number, number,
   return {
     imageOverlay: overlay && picture.url ? { url: picture.url, placed, rect } : null,
     masking: editing ? { masks: set.imageMasks, selected: id, placed, picture: pic, rect, onChange: (masks) => change('imageMasks', masks), onDone: () => edit.onMask(null) } : null,
-    pinning: edit.pin && set.imagePins.some((p) => p.id === edit.pin) ? { pins: set.imagePins, selected: edit.pin, placed, picture: pic, outcomes: edit.outcomes, onChange: (pins) => change('imagePins', pins), onSelect: edit.onPin } : null,
+    pinning: edit.pin && set.imagePins.some((p) => p.id === edit.pin) ? { pins: set.imagePins, selected: edit.pin, placed, rect, picture: pic, outcomes: edit.outcomes, onChange: (pins) => change('imagePins', pins), onSelect: edit.onPin } : null,
   };
 }
 
@@ -306,8 +306,9 @@ export function App() {
       const placed = fitImage(rect, pic.w, pic.h, set.imageFit, set.imageFocus);
       const { rows, cols } = cam.layout;
       const [left, top, right, bottom] = cam.panels[Math.floor((rows - 1) / 2) * cols + Math.floor((cols - 1) / 2)];
-      const x = host?.x ?? ((left + right) / 2 - placed.x) / placed.w;
-      const y = host?.y ?? ((top + bottom) / 2 - placed.y) / placed.h;
+      // A road or railway pin starts on the edge, across from the last one of its kind.
+      const [x, y] = isEdge(kind) ? edgeStart(kind, set.imagePins, rect, placed, pic.w, pic.h)
+        : [host?.x ?? ((left + right) / 2 - placed.x) / placed.w, host?.y ?? ((top + bottom) / 2 - placed.y) / placed.h];
       const pin = newPin(kind, set.imagePins, x, y);
       change('imagePins', [...set.imagePins, pin]);
       selectPin(pin.id);

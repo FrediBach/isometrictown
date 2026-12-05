@@ -709,7 +709,7 @@ Every settlement that meets open water of some size has somewhere to tie up a bo
 
 ### 17.4 The village station
 
-The village line keeps its one station near the main core. A pin moves it: the frontages near the pin take the place of those near the core. The railway belongs to the street plan, so it doesn't follow Amenities.
+The village line keeps its one station near the main core. A pin moves it: the frontages near the pin take the place of those near the core. Rail pins on the edge of the drawing set where the line leaves the sheet instead of the bearing the town rolls; two make it a through station between them, and the town's street tram gives way where the line would cross it. The railway belongs to the street plan, so it doesn't follow Amenities.
 
 ### 17.5 Factory chimneys
 

@@ -9,7 +9,7 @@
  * too, to show and drag the pins over the preview.
  */
 import type { Camera } from './camera';
-import { toSheet, type Placed } from './image-fit';
+import { toImage, toSheet, type Placed } from './image-fit';
 import type { Label } from './image-tone';
 
 /**
@@ -30,6 +30,8 @@ export type PinKind = {
   cover?: 'beach' | 'meadow' | 'wetland' | 'scrub' | 'rock' | 'orchard' | 'vineyard';
   /** A selected ground pin where a new pin of this kind starts. */
   host?: 'park' | 'meadow' | 'square';
+  /** Kinds that mark where a route crosses the edge of the drawing: the pin keeps to the edge nearest it. */
+  edge?: true;
   /** What the panel says it does. */
   note: string;
   /** Where to move a point pin that could not find a site. */
@@ -66,6 +68,8 @@ const kinds = {
   track: { label: 'Running track', entry: 'pitches', stage: 'build', host: 'park', note: 'An oval running track in a park or on a large open plot.', hint: 'Try a broad stretch of dry land with room for the 90 × 44 m track.' },
   ferry: { label: 'Ferry', entry: 'ferries', stage: 'layout', note: 'A ferry across the water nearest the pin, between piers on facing banks, each reached from a street.', hint: 'Try a lake or river 120 to 900 m across, with streets coming down to both banks.' },
   airfield: { label: 'Airfield', entry: 'airfields', stage: 'site', note: 'A runway on open farmland or meadow near the pin, with a taxiway to an apron of light aircraft, hangars behind it and a road from the nearest street. A short strip may be a gliding site.', hint: 'Try a broad stretch of open fields or meadow clear of the town, with a street within reach.' },
+  road: { label: 'Road in or out', entry: 'roads', stage: 'layout', edge: true, note: 'Where a main road crosses the edge of the drawing. Two road pins make one road between them; a third and fourth make another. A pin left over sends its road across to the far side. Pinned roads take the place of the ones the town would lay.', hint: 'Try another stretch of the edge, clear of open water.' },
+  rail: { label: 'Railway in or out', entry: 'railways', stage: 'layout', edge: true, note: 'Where the village line crosses the edge of the drawing. With two, the line runs through its station from one to the other.', hint: 'Try a stretch of the edge the line can reach from the town over open land, or move the station pin.' },
   station: { label: 'Railway station', entry: 'platforms', stage: 'layout', note: 'The village line’s station, with its building and covered platform, beside the street nearest the pin. It takes the place of the one the town would choose.', hint: 'Try a street in town with open land behind it for the line to run through.' },
   harbour: { label: 'Harbour', entry: 'moorings', stage: 'site', note: 'Jetties out into the water from the shore nearest the pin, reached from a street, with boats moored all along the water’s edge.', hint: 'Try a shore of a lake, river or sea that a street comes near.' },
   chimney: { label: 'Factory chimney', entry: 'stacks', stage: 'build', note: 'A tall banded chimney stack at the end of the nearest large works hall.', hint: 'Try a works district with large halls.' },
@@ -95,7 +99,7 @@ export const PIN_GROUPS: { caption: string; kinds: PinKindId[] }[] = [
   { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire', 'castle', 'fountain', 'statue', 'cemetery'] },
   { caption: 'Streets and shops', kinds: ['roundabout', 'signals', 'crossing', 'bus', 'fuel', 'parking', 'shop'] },
   { caption: 'Recreation', kinds: ['playground', 'football', 'tennis', 'basketball', 'track', 'pool', 'campsite'] },
-  { caption: 'Work and transport', kinds: ['station', 'harbour', 'ferry', 'airfield', 'chimney', 'quarry', 'farm'] },
+  { caption: 'Work and transport', kinds: ['road', 'rail', 'station', 'harbour', 'ferry', 'airfield', 'chimney', 'quarry', 'farm'] },
   { caption: 'Ground', kinds: ['park', 'wood', 'water', 'sand', 'square', 'meadow', 'marsh', 'scrub', 'rock', 'field', 'orchard', 'vineyard', 'allotments'] },
 ];
 
@@ -136,17 +140,71 @@ export const PIN_FEATHER_MAX = 0.3;
 /** Whether a kind takes ground under a circle rather than a spot. */
 export const isGround = (kind: PinKindId) => PIN_KINDS[kind].stage === 'zone';
 
+/** Whether a kind marks where a route crosses the edge of the drawing. */
+export const isEdge = (kind: PinKindId) => PIN_KINDS[kind].edge === true;
+
+/** The point on the edge of the drawing area `rect` ([x0, y0, x1, y1], sheet mm) nearest a sheet position, and the outward direction there on the sheet. */
+export function edgePoint(rect: readonly number[], sx: number, sy: number): { sx: number; sy: number; nx: number; ny: number } {
+  const [x0, y0, x1, y1] = rect;
+  const x = Math.max(x0, Math.min(x1, sx)), y = Math.max(y0, Math.min(y1, sy));
+  const gaps = [x - x0, y - y0, x1 - x, y1 - y];
+  const side = gaps.indexOf(Math.min(...gaps));
+  if (side === 0) return { sx: x0, sy: y, nx: -1, ny: 0 };
+  if (side === 1) return { sx: x, sy: y0, nx: 0, ny: -1 };
+  if (side === 2) return { sx: x1, sy: y, nx: 1, ny: 0 };
+  return { sx: x, sy: y1, nx: 0, ny: 1 };
+}
+
+/** An edge pin moved onto the edge of the drawing area nearest it, for a picture `w` × `h` pixels placed at `placed`. Other pins are left as they are. */
+export function onEdge<P extends Pick<ImagePin, 'kind' | 'x' | 'y'>>(pin: P, rect: readonly number[], placed: Placed, w: number, h: number): P {
+  if (!isEdge(pin.kind)) return pin;
+  const [sx, sy] = toSheet(placed, pin.x * w, pin.y * h);
+  const e = edgePoint(rect, sx, sy);
+  const [px, py] = toImage(placed, e.sx, e.sy);
+  return { ...pin, x: px / w, y: py / h };
+}
+
+/**
+ * Where a new edge pin starts, as fractions of the picture: on the edge opposite the last pin of its
+ * kind when that one has no partner yet, so the two make a route across the drawing, and otherwise
+ * halfway down the left edge.
+ */
+export function edgeStart(kind: PinKindId, pins: readonly ImagePin[], rect: readonly number[], placed: Placed, w: number, h: number): [number, number] {
+  const [x0, y0, x1, y1] = rect;
+  const same = pins.filter((p) => p.kind === kind);
+  let sx = x0, sy = (y0 + y1) / 2;
+  if (same.length % 2) {
+    const [px, py] = toSheet(placed, same[same.length - 1].x * w, same[same.length - 1].y * h);
+    const e = edgePoint(rect, px, py);
+    sx = x0 + x1 - e.sx;
+    sy = y0 + y1 - e.sy;
+  }
+  const [px, py] = toImage(placed, sx, sy);
+  return [px / w, py / h];
+}
+
 /** Pins that take part in the drawing. */
 export const activePins = (pins: readonly ImagePin[] | undefined) => (pins ?? []).filter((p) => !p.off && PIN_KINDS[p.kind]);
 
-/** A pin placed on the drawing: where it shows on the sheet (mm) and the ground under that (local metres), and its circle and soft edge on the sheet (mm). */
-export type PlacedPin = { id: string; kind: PinKindId; sx: number; sy: number; sr: number; sf: number; x: number; y: number };
+/**
+ * A pin placed on the drawing: where it shows on the sheet (mm) and the ground under that (local
+ * metres), and its circle and soft edge on the sheet (mm). An edge pin stands on the edge of the
+ * drawing nearest it, and `out` is the way out of the drawing there, as a unit vector on the ground.
+ */
+export type PlacedPin = { id: string; kind: PinKindId; sx: number; sy: number; sr: number; sf: number; x: number; y: number; out?: [number, number] };
 
 /** The pins on the sheet and the ground, for a picture `w` × `h` pixels placed at `placed`. */
-export function placePins(pins: readonly ImagePin[] | undefined, cam: Pick<Camera, 'ground'>, placed: Placed, w: number, h: number): PlacedPin[] {
+export function placePins(pins: readonly ImagePin[] | undefined, cam: Pick<Camera, 'ground' | 'rect'>, placed: Placed, w: number, h: number): PlacedPin[] {
   const short = Math.min(placed.w, placed.h);
   return activePins(pins).map((p) => {
-    const [sx, sy] = toSheet(placed, p.x * w, p.y * h);
+    let [sx, sy] = toSheet(placed, p.x * w, p.y * h);
+    if (isEdge(p.kind)) {
+      const e = edgePoint(cam.rect, sx, sy);
+      const [x, y] = cam.ground(e.sx, e.sy);
+      const [ox, oy] = cam.ground(e.sx + e.nx, e.sy + e.ny);
+      const len = Math.hypot(ox - x, oy - y) || 1;
+      return { id: p.id, kind: p.kind, sx: e.sx, sy: e.sy, sr: 0, sf: 0, x, y, out: [(ox - x) / len, (oy - y) / len] };
+    }
     const [x, y] = cam.ground(sx, sy);
     return { id: p.id, kind: p.kind, sx, sy, sr: isGround(p.kind) ? p.r * short : 0, sf: isGround(p.kind) ? p.feather * short : 0, x, y };
   });

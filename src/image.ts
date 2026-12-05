@@ -206,9 +206,41 @@ function pinOutcomes(pins: readonly PlacedPin[], town: Town, layout: Layout, sca
     const found = PIN_FOUND[p.kind];
     if (zone) {
       out[p.id] = labelAt(layout.context.z, p.x, p.y) === zone && (!cover || town.cover.some(a => a.cls === cover && inShape(a.shape, p.x, p.y)));
+    } else if (p.kind === 'road' || p.kind === 'rail') {
+      // Cleaning the network can still drop a pinned road, so look for it where it should cross the edge.
+      const want = p.kind === 'road' ? (w: Way) => w.cls === 'primary' || w.cls === 'secondary' : (w: Way) => w.kind === 'rail';
+      out[p.id] = placed.has(p.id) && town.ways.some((w) => want(w) && distanceTo(w.pts, p.x, p.y) < EDGE_NEAR);
     } else out[p.id] = placed.has(p.id) && (!found || found(town).some(([x, y]) => Math.hypot(x - p.x, y - p.y) < reach));
   }
   return out;
+}
+
+/** Whether two polylines cross. */
+function linesCross(a: readonly number[], b: readonly number[]): boolean {
+  for (let i = 2; i < a.length; i += 2)
+    for (let j = 2; j < b.length; j += 2) {
+      const ax = a[i - 2], ay = a[i - 1], ex = a[i] - ax, ey = a[i + 1] - ay;
+      const bx = b[j - 2], by = b[j - 1], fx = b[j] - bx, fy = b[j + 1] - by;
+      const den = ex * fy - ey * fx;
+      if (!den) continue;
+      const t = ((bx - ax) * fy - (by - ay) * fx) / den, u = ((bx - ax) * ey - (by - ay) * ex) / den;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return true;
+    }
+  return false;
+}
+
+/** A pinned road or railway counts as made where it passes this close to its pin on the edge, m. */
+const EDGE_NEAR = 60;
+
+/** The distance from a point to a polyline, m. */
+function distanceTo(pts: readonly number[], x: number, y: number): number {
+  let best = Infinity;
+  for (let k = 2; k < pts.length; k += 2) {
+    const ax = pts[k - 2], ay = pts[k - 1], dx = pts[k] - ax, dy = pts[k + 1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(ax + dx * t - x, ay + dy * t - y));
+  }
+  return best;
 }
 
 const xy = ([x, y]: [number, number]) => ({ x, y });
@@ -313,12 +345,26 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
     plazas: town.plazas.slice(0, squares), parks, paths, ways: st.ways, cores: st.cores, mmPerMetre, pins, homes });
   const housing = () => buildingsOf(blocks, context()).buildings;
   // A station pin takes the village line's one station; where none has room, the town lays its own.
+  // Rail pins set where the line leaves the sheet, whichever station it serves. The line can't
+  // cross a street tram, so a pinned one is laid with the town's own tram set aside, and the
+  // tram comes back only where the line keeps clear of it.
+  const railPins = pinsAt(pins, 'layout').filter((p) => p.kind === 'rail');
+  const ends = railPins.length ? { pins: railPins, made: pinsMade } : undefined;
+  const tramStreets = ends && tram ? town.ways.filter((w) => w.streetTram && w !== tram) : [];
+  if (ends && tram) {
+    town.ways.splice(town.ways.indexOf(tram), 1);
+    for (const w of tramStreets) w.streetTram = false;
+  }
   let station = false;
-  for (const p of pinsAt(pins, 'layout')) if (!station && p.kind === 'station' && villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, { x: p.x, y: p.y, reach: pinReach(set.scale) })) {
+  for (const p of pinsAt(pins, 'layout')) if (!station && p.kind === 'station' && villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, { x: p.x, y: p.y, reach: pinReach(set.scale) }, ends)) {
     station = true;
     pinsMade.push(p.id);
   }
-  if (!station) villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing);
+  if (!station) villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, undefined, ends);
+  if (ends && tram && !town.ways.some((w) => w.kind === 'rail' && linesCross(w.pts, tram.pts))) {
+    town.ways.push(tram);
+    for (const w of tramStreets) w.streetTram = true;
+  }
   pinsMade.push(...rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, new Ground(town), occ, vary, pins, ROCK_RATE[style.id] ?? 1, pinReach(set.scale)));
   return { town, graph: st.graph, blocks, occ, zones, vary, paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade };
 }

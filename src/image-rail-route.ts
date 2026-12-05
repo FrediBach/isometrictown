@@ -11,6 +11,10 @@ export type RailGround = { obstacles: Footprints; ways: Index; segments: { w: Wa
 
 type Path = { pts: number[]; heading: number; turn: number; length: number; lastCrossing: number; cost: number; score: number };
 
+/** The turns tried at each step, rad; finer when the line must leave the sheet at a pinned point. */
+const TURNS = [-0.44, -0.22, 0, 0.22, 0.44];
+const FINE_TURNS = [-0.44, -0.33, -0.22, -0.11, 0, 0.11, 0.22, 0.33, 0.44];
+
 /** Check one chord of a curve. Return the distance along the line of its latest level crossing. */
 function checkChord(g: RailGround, x: number, y: number, ux: number, uy: number, length: number, travelled: number, previous: number): number | null {
   // Extend the ends slightly so the outside corner of the swept track bed stays clear too.
@@ -41,20 +45,31 @@ function checkChord(g: RailGround, x: number, y: number, ux: number, uy: number,
   return previous;
 }
 
-/** Find a gently curving alignment to the sheet edge. Competing headings survive a blocked approach. */
-export function railApproach(g: RailGround, x: number, y: number, heading: number, exitBearing: number): number[] | null {
+/**
+ * Find a gently curving alignment to the sheet edge. Competing headings survive a blocked approach.
+ * A `goal` on the edge, where a pin wants the line to leave, takes the place of the bearing: the
+ * line steers for it all the way and must leave the sheet near it.
+ */
+export function railApproach(g: RailGround, x: number, y: number, heading: number, exitBearing: number, goal?: [number, number]): number[] | null {
   const { cam, z, target } = g;
   const [left, top, right, bottom] = cam.rect;
   const outside = (sx: number, sy: number) => sx < left || sx > right || sy < top || sy > bottom;
   const initial: Path = { pts: [x, y], heading, turn: 0, length: 0, lastCrossing: -21, cost: 0, score: 0 };
   // Aim for a particular connection off the sheet. Simply taking the first exit
   // favours the shortest straight line, even when there is a better valley alongside it.
-  const gx = Math.cos(exitBearing), gy = Math.sin(exitBearing);
-  const sx = cam.sx(x, y), sy = cam.sy(x, y, 0);
-  const dx = cam.sx(x + gx, y + gy) - sx, dy = cam.sy(x + gx, y + gy, 0) - sy;
-  const reach = Math.min(dx > 0 ? (right - sx) / dx : dx < 0 ? (left - sx) / dx : Infinity,
-    dy > 0 ? (bottom - sy) / dy : dy < 0 ? (top - sy) / dy : Infinity);
-  const goalX = x + gx * reach, goalY = y + gy * reach;
+  let goalX: number, goalY: number, reach: number;
+  if (goal) {
+    [goalX, goalY] = goal;
+    reach = Math.hypot(goalX - x, goalY - y);
+  } else {
+    const gx = Math.cos(exitBearing), gy = Math.sin(exitBearing);
+    const sx = cam.sx(x, y), sy = cam.sy(x, y, 0);
+    const dx = cam.sx(x + gx, y + gy) - sx, dy = cam.sy(x + gx, y + gy, 0) - sy;
+    reach = Math.min(dx > 0 ? (right - sx) / dx : dx < 0 ? (left - sx) / dx : Infinity,
+      dy > 0 ? (bottom - sy) / dy : dy < 0 ? (top - sy) / dy : Infinity);
+    goalX = x + gx * reach;
+    goalY = y + gy * reach;
+  }
   let beam = [initial], best: Path | undefined;
   // Each 60 m step can turn by at most 0.44 radians (a radius of about 136 m).
   // Test four short chords along that arc, carrying its end tangent into the next step.
@@ -63,7 +78,7 @@ export function railApproach(g: RailGround, x: number, y: number, heading: numbe
   const limit = Math.ceil(Math.hypot(right - left, (bottom - top) / cam.sa) / (cam.s * step * 0.29)) + 1;
   for (let layer = 0; layer < limit && beam.length; layer++) {
     const next: Path[] = [];
-    for (const p of beam) for (const turn of [-0.44, -0.22, 0, 0.22, 0.44]) {
+    for (const p of beam) for (const turn of goal ? FINE_TURNS : TURNS) {
       if (Math.abs(p.heading + turn - heading) > 1.27) continue;
       let px = p.pts[p.pts.length - 2], py = p.pts[p.pts.length - 1];
       let cost = p.cost + 4 * Math.abs(turn) + 8 * Math.abs(turn - p.turn), travelled = p.length, last = p.lastCrossing;
@@ -90,7 +105,7 @@ export function railApproach(g: RailGround, x: number, y: number, heading: numbe
             target.coherence[i] * Math.abs(Math.sin(sheetAngle - target.dir[i])) * 0.65);
         }
         if (!valid) break;
-        cost += 2 * chord * (1 - Math.cos(angle - exitBearing));
+        cost += 2 * chord * (1 - Math.cos(angle - (goal ? Math.atan2(goalY - py, goalX - px) : exitBearing)));
         px += ux * chord; py += uy * chord;
         travelled += chord;
         extension.push(px, py);
@@ -100,10 +115,11 @@ export function railApproach(g: RailGround, x: number, y: number, heading: numbe
       const candidate = { pts: [...p.pts, ...extension], heading: p.heading + turn, turn, length: travelled, lastCrossing: last, cost, score: cost / travelled };
       const remaining = Math.hypot(px - goalX, py - goalY);
       if (escaped) {
-        candidate.score += 2 * remaining / Math.max(75, reach);
+        // A pinned exit counts for much more than the town's own, which only leans a line its way.
+        candidate.score += (goal ? 30 : 2) * remaining / Math.max(75, reach);
         if (!best || candidate.score < best.score) best = candidate;
       } else {
-        candidate.score += (remaining + travelled - reach) / Math.max(75, reach);
+        candidate.score += (goal ? 3 : 1) * (remaining + travelled - reach) / Math.max(75, reach);
         next.push(candidate);
       }
     }
@@ -116,7 +132,7 @@ export function railApproach(g: RailGround, x: number, y: number, heading: numbe
       if (seen.has(key)) continue;
       seen.add(key);
       beam.push(p);
-      if (beam.length === 10) break;
+      if (beam.length === (goal ? 16 : 10)) break;
     }
   }
   return best?.pts ?? null;

@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
 import { selectPicture, toImageMode } from '@/app/model';
+import { Camera } from '@/camera';
+import { drawnAs } from '@/image';
 import { centre, inShape } from '@/image-check';
 import { fitImage } from '@/image-fit';
 import { newPin, pinReach, placePins, type ImagePin, type PinKindId } from '@/image-pins';
@@ -91,4 +93,25 @@ test.each([
     ['signals', 0.75, 0.69, /^markings$/],
     ['crossing', 0.29, 0.73, /^markings$/],
   ], { ...defaults, scale, tilt });
+});
+
+test('road pins at the edges lay the main roads through them, and a lone one runs across to the far side', () => {
+  const { town, placed } = checkPins([
+    ['road', 0, 0.3, /^streets:kerbs$/],
+    ['road', 1, 0.7, /^streets:kerbs$/],
+    ['road', 0.4, 0, /^streets:kerbs$/],
+  ]);
+  // Each pin keeps to the edge nearest it: left, right and top.
+  const [left, top, right] = new Camera(drawnAs(defaults)).rect;
+  expect([placed[0].sx, placed[1].sx, placed[2].sy]).toEqual([left, right, top]);
+  // The first pinned road is the primary, the second a secondary.
+  expect(new Set(town.ways.filter(w => w.cls === 'primary' || w.cls === 'secondary').map(w => w.cls))).toEqual(new Set(['primary', 'secondary']));
+});
+
+test('rail pins at opposite edges run the village line through its station from one to the other', () => {
+  const { town } = checkPins([
+    ['rail', 0, 0.5, /^rails$/],
+    ['rail', 1, 0.5, /^rails$/],
+  ]);
+  expect(town.pois.some(p => p.cls === 'railway' && p.sub === 'station')).toBe(true);
 });

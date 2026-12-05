@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { toImage, toSheet, type Placed } from '../image-fit';
-import { isGround, PIN_KINDS, pinName, type ImagePin, type PinOutcomes } from '../image-pins';
+import { edgePoint, isEdge, isGround, onEdge, PIN_KINDS, pinName, type ImagePin, type PinOutcomes } from '../image-pins';
 import { PIN_ICONS } from './pin-icons';
 
 /** What showing and dragging the pin being edited over the preview needs: the pins, the one being edited, and where the picture lies on the sheet. */
@@ -8,6 +8,8 @@ export type PinEditing = {
   pins: ImagePin[];
   selected: string;
   placed: Placed;
+  /** The drawing area on the sheet, mm, whose edge road and railway pins keep to. */
+  rect: readonly number[];
   picture: { w: number; h: number };
   outcomes?: PinOutcomes;
   onChange: (pins: ImagePin[]) => void;
@@ -22,16 +24,19 @@ const NUDGE = 0.005;
 const SHOVE = 0.05;
 /** A pointer that moves less than this, px, has clicked rather than dragged. */
 const CLICK = 3;
+/** How far an edge pin's tick reaches into the drawing, in symbol radii. */
+const TICK = 3;
 
 type Drag = { id: string; from: [number, number]; start: ImagePin; screen: [number, number]; moved: boolean };
 
 /**
  * The pin being edited over the preview, as a symbol, with a dashed circle for the ground a ground
  * pin takes. Drag the symbol to move it; click it, or press Escape, to stop editing it. Arrow keys
- * move it. The drawing changes when a drag ends. A pin left out of the drawing shows faint, and
+ * move it. A road or railway pin keeps to the edge of the drawing, with a tick pointing the way the
+ * route comes in. The drawing changes when a drag ends. A pin left out of the drawing shows faint, and
  * one the town had no room for is ringed in red. Other pins stay out of sight.
  */
-export function PinLayer({ pins, selected, placed, picture, outcomes, onChange, onSelect, sheet }: PinEditing & { sheet: [number, number] }) {
+export function PinLayer({ pins, selected, placed, rect, picture, outcomes, onChange, onSelect, sheet }: PinEditing & { sheet: [number, number] }) {
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
   const [draft, setDraft] = useState<ImagePin | null>(null);
@@ -54,7 +59,9 @@ export function PinLayer({ pins, selected, placed, picture, outcomes, onChange, 
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current!.getScreenCTM()!.inverse());
     return toImage(placed, p.x, p.y);
   };
-  const commit = (p: ImagePin) => onChange(pins.map((o) => (o.id === p.id ? p : o)));
+  // Road and railway pins slide along the edge of the drawing.
+  const snap = (p: ImagePin) => onEdge(p, rect, placed, w, h);
+  const commit = (p: ImagePin) => onChange(pins.map((o) => (o.id === p.id ? snap(p) : o)));
 
   const begin = (e: PointerEvent<SVGGElement>, p: ImagePin) => {
     e.stopPropagation();
@@ -65,7 +72,7 @@ export function PinLayer({ pins, selected, placed, picture, outcomes, onChange, 
   };
   const position = (d: Drag, e: PointerEvent<SVGGElement>) => {
     const [px, py] = at(e);
-    return { ...d.start, x: d.start.x + (px - d.from[0]) / w, y: d.start.y + (py - d.from[1]) / h };
+    return snap({ ...d.start, x: d.start.x + (px - d.from[0]) / w, y: d.start.y + (py - d.from[1]) / h });
   };
   const move = (e: PointerEvent<SVGGElement>) => {
     const d = drag.current;
@@ -106,7 +113,7 @@ export function PinLayer({ pins, selected, placed, picture, outcomes, onChange, 
   const R = BADGE * mmPx;
   const I = ICON * mmPx;
   // Only the pin being edited shows, as only the mask being edited does.
-  const shown = pins.filter((p) => p.id === selected).map((p) => (draft && p.id === draft.id ? draft : p));
+  const shown = pins.filter((p) => p.id === selected).map((p) => snap(draft && p.id === draft.id ? draft : p));
   return (
     <svg
       ref={svg}
@@ -123,8 +130,11 @@ export function PinLayer({ pins, selected, placed, picture, outcomes, onChange, 
         const Icon = PIN_ICONS[p.kind];
         const name = pinName(p, pins);
         const tone = missed ? 'stroke-destructive' : on ? 'stroke-signal' : 'stroke-foreground/70';
+        // A road or railway pin points into the drawing from its edge.
+        const edge = isEdge(p.kind) ? edgePoint(rect, x, y) : null;
         return (
           <g key={p.id} opacity={p.off ? 0.4 : 1}>
+            {edge && <line x1={x} y1={y} x2={x - edge.nx * TICK * R} y2={y - edge.ny * TICK * R} className={tone} strokeWidth={on ? 1.25 : 1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
             {isGround(p.kind) && <circle cx={x} cy={y} r={p.r * short} fill="none" className={tone} strokeWidth={on ? 1.25 : 1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
             {/* The soft edge: held inside the inner ring, free beyond the outer. */}
             {isGround(p.kind) && p.feather > 0 && [-0.5, 0.5].map((f) => {

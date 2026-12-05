@@ -69,8 +69,8 @@ export type StreetSettings = Pick<Settings, 'likeness' | 'imageContours' | 'imag
   roundaboutsAt?: (x: number, y: number) => number;
   /** Streets follow image lines where masks set it, one value per target cell. */
   contours?: Float32Array;
-  /** Junction controls and crossings requested within `reach` metres of the pin. */
-  pins?: readonly Pick<PlacedPin, 'id' | 'kind' | 'x' | 'y'>[];
+  /** Junction controls and crossings requested within `reach` metres of the pin, and where main roads cross the edge of the drawing. */
+  pins?: readonly Pick<PlacedPin, 'id' | 'kind' | 'x' | 'y' | 'out'>[];
   reach?: number;
 };
 
@@ -382,7 +382,10 @@ export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettin
   const [cx, cy] = cores[0] ?? [0, 0];
   const winding = set.winding ?? 0.5;
   const detour = Math.max(0, 2 * winding - 1);
-  const roads = mainRoads(z, ridge, cores, cam, dirAt, salt => vary(cx, cy, salt), detour, gridAt, set.seed);
+  // Road pins mark where main roads cross the edge of the drawing, two to a road.
+  const pinsMade: string[] = [];
+  const roadEnds = (set.pins ?? []).flatMap(p => p.kind === 'road' && p.out ? [{ id: p.id, x: p.x, y: p.y, out: p.out }] : []);
+  const roads = mainRoads(z, ridge, cores, cam, dirAt, salt => vary(cx, cy, salt), detour, gridAt, set.seed, roadEnds.length ? { ends: roadEnds, made: pinsMade } : undefined);
   roads.forEach((pts, k) => keep(pts, k ? 'secondary' : 'primary', true));
 
   const paths: Way[] = [];
@@ -586,7 +589,6 @@ export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettin
   const roundabouts: Roundabout[] = [];
   const signals: number[] = [];
   const pinnedSignals: number[] = [];
-  const pinsMade: string[] = [];
   const onSheet = (x: number, y: number) => cam.panelAtGround(x, y) >= 0;
   {
     const deg = degrees(g);
@@ -739,8 +741,18 @@ function coresOf(z: Zones) {
   return dense3.length ? dense3 : pick((k) => BUILT.has(LABELS[k]));
 }
 
-/** Up to two main roads, each the cheapest way from one side of the plan to the other (§10.2). */
-function mainRoads(z: Zones, ridge: Float32Array, cores: [number, number][], cam: Camera, dirAt: (x: number, y: number, f: number) => [number, number], roll: (salt: number) => number, detour: number, gridAt: (x: number, y: number) => number, seed: number): number[][] {
+/** Where a pinned main road crosses the edge of the drawing: the ground there and the way out of the drawing. */
+type RoadEnd = { id: string; x: number; y: number; out: [number, number] };
+/** Most roads the pins lay. */
+const PINNED_ROADS = 4;
+
+/**
+ * Up to two main roads, each the cheapest way from one side of the plan to the other (§10.2). Pinned
+ * ends, two to a road, take the place of the town's own: each road runs between its two, or from a
+ * lone one across to the far side, and on straight out of the drawing beyond them. One pinned road
+ * leaves the town's own road that runs the other way; more leave none.
+ */
+function mainRoads(z: Zones, ridge: Float32Array, cores: [number, number][], cam: Camera, dirAt: (x: number, y: number, f: number) => [number, number], roll: (salt: number) => number, detour: number, gridAt: (x: number, y: number) => number, seed: number, pinned?: { ends: RoadEnd[]; made: string[] }): number[][] {
   // A coarser grid, about 16 m, for the search; the road is smoothed afterwards.
   const f = Math.max(1, Math.round(16 / z.cell));
   const cs = z.cell * f;
@@ -890,12 +902,74 @@ function mainRoads(z: Zones, ridge: Float32Array, cores: [number, number][], cam
   const row = (j: number) => Array.from({ length: RW }, (_, i) => j * RW + i);
   const sides = [col(0), row(0), col(RW - 1), row(RH - 1)];
   const out: number[][] = [];
-  for (let arm = 0; arm < 2; arm++) {
+  let arms = [0, 1];
+  if (pinned) {
+    const roads = pinnedRoads(pinned.ends.slice(0, 2 * PINNED_ROADS), z, cs, RW, RH, sides, route);
+    for (const r of roads) {
+      out.push(r.pts.length >= 6 ? chaikinOpen(r.pts) : r.pts);
+      pinned.made.push(...r.ids);
+    }
+    // One pinned road keeps the town's own that shares fewer sides of the plan with it.
+    if (roads.length >= 2) arms = [];
+    else if (roads.length === 1) {
+      const used = roads[0].sides;
+      const overlap = (arm: number) => (used.includes(arm) ? 1 : 0) + (used.includes(arm + 2) ? 1 : 0);
+      arms = [overlap(0) < overlap(1) ? 0 : 1];
+    }
+  }
+  for (const arm of arms) {
     const base = route(sides[arm], new Set(sides[arm + 2]));
     if (!base) continue;
     const p: number[] = [];
     for (const k of regionalRoute(arm, base)) p.push(z.x0 + (k % RW + 0.5) * cs, z.y0 + (Math.floor(k / RW) + 0.5) * cs);
     out.push(p.length >= 6 ? chaikinOpen(p) : p);
+  }
+  return out;
+}
+
+/**
+ * Main roads through pinned ends, two to a road in pin order, each as ground points: straight in
+ * from the edge of the plan beyond the first end, the cheapest way on the coarse grid to the second
+ * (or, for a lone end, to the far side of the plan), and straight out beyond it. Each road also
+ * carries the pins it honours and the sides of the plan (0 west, 1 south, 2 east, 3 north) it leaves by.
+ */
+function pinnedRoads(ends: RoadEnd[], z: Zones, cs: number, RW: number, RH: number, sides: number[][], route: (from: number[], to: Set<number>) => number[] | null): { pts: number[]; ids: string[]; sides: number[] }[] {
+  const x1 = z.x0 + RW * cs, y1 = z.y0 + RH * cs;
+  const cellOf = (x: number, y: number) => {
+    const i = Math.max(0, Math.min(RW - 1, Math.floor((x - z.x0) / cs)));
+    const j = Math.max(0, Math.min(RH - 1, Math.floor((y - z.y0) / cs)));
+    return j * RW + i;
+  };
+  const centre = (c: number) => [z.x0 + (c % RW + 0.5) * cs, z.y0 + (Math.floor(c / RW) + 0.5) * cs];
+  // Where a ray from an end out of the drawing leaves the plan, and by which side.
+  const beyond = (e: RoadEnd): { x: number; y: number; side: number } => {
+    const [ux, uy] = e.out;
+    const tx = ux > 1e-9 ? (x1 - e.x) / ux : ux < -1e-9 ? (z.x0 - e.x) / ux : Infinity;
+    const ty = uy > 1e-9 ? (y1 - e.y) / uy : uy < -1e-9 ? (z.y0 - e.y) / uy : Infinity;
+    const t = Math.max(0, Math.min(tx, ty));
+    const side = tx <= ty ? (ux < 0 ? 0 : 2) : (uy < 0 ? 1 : 3);
+    return { x: e.x + ux * t, y: e.y + uy * t, side };
+  };
+  const out: { pts: number[]; ids: string[]; sides: number[] }[] = [];
+  for (let k = 0; k < ends.length; k += 2) {
+    const a = ends[k], b = ends[k + 1] as RoadEnd | undefined;
+    const from = beyond(a);
+    let path: number[] | null;
+    let to: { x: number; y: number; side: number } | null = null;
+    if (b) {
+      path = route([cellOf(a.x, a.y)], new Set([cellOf(b.x, b.y)]));
+      to = beyond(b);
+    } else path = route([cellOf(a.x, a.y)], new Set(sides[(from.side + 2) % 4]));
+    if (!path) continue;
+    // The search ran from the first end, so its path runs backwards.
+    path.reverse();
+    const pts = [from.x, from.y, a.x, a.y];
+    for (const c of path.slice(1, b ? -1 : undefined)) pts.push(...centre(c));
+    if (b && to) pts.push(b.x, b.y, to.x, to.y);
+    // A lone end's road leaves by the side its search reached.
+    const last = path[path.length - 1];
+    const far = b && to ? to.side : last % RW === 0 ? 0 : last < RW ? 1 : last % RW === RW - 1 ? 2 : 3;
+    out.push({ pts, ids: b ? [a.id, b.id] : [a.id], sides: [from.side, far] });
   }
   return out;
 }
