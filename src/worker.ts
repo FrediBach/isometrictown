@@ -9,7 +9,7 @@ import type { StageProgress } from './app/stages';
 import { loadTags } from './osm';
 import { pictureBlob } from './app/image-store';
 import { imageScene, type Picture } from './image';
-import type { PinOutcomes } from './image-pins';
+import type { PinOutcomes, TownSite } from './image-pins';
 import { remapTarget, TARGET_CELL, type Target } from './image-read';
 import { coverage, likeness, type Likeness } from './image-tone';
 import { detectRegion, STYLES, type Region } from './styles';
@@ -35,7 +35,7 @@ export type Reply =
   | ({ id: number; kind: 'strokes' } & Strokes)
   | { id: number; kind: 'scored'; likeness: Likeness | null }
   | ({ id: number; kind: 'progress' } & StageProgress)
-  | { id: number; kind: 'done'; svg: string; stats: PlotStats; counts: Counts; census: Census; features: Features; region: Region; ms: number; likeness?: Likeness; tintedPreview?: Blob; pins?: PinOutcomes }
+  | { id: number; kind: 'done'; svg: string; stats: PlotStats; counts: Counts; census: Census; features: Features; region: Region; ms: number; likeness?: Likeness; tintedPreview?: Blob; pins?: PinOutcomes; sites?: TownSite[] }
   | { id: number; kind: 'error'; text: string; tooBig: boolean; missing?: string };
 
 /** How long to wait for OSM tags once the map tiles are in. */
@@ -194,7 +194,7 @@ async function drawImage(id: number, set: Settings, report: (p: StageProgress) =
     scored = { cov: coverage(drawing.pens, { x0: t.x0, y0: t.y0, cell: TARGET_CELL, W: t.W, H: t.H }, scene.set.penWidth, scene.set.mono), target: t };
     picks = drawing.picks;
     tally = filed;
-    post({ id, kind: 'done', tintedPreview, svg, stats: planned.stats, counts: drawing.counts, census: drawing.census, features: features(filed), region: scene.region, ms: performance.now() - t0, likeness: score(scene.set) ?? undefined, pins: scene.pins });
+    post({ id, kind: 'done', tintedPreview, svg, stats: planned.stats, counts: drawing.counts, census: drawing.census, features: features(filed), region: scene.region, ms: performance.now() - t0, likeness: score(scene.set) ?? undefined, pins: scene.pins, sites: scene.sites });
   } catch (err) {
     post({ id, kind: 'error', text: err instanceof Error ? err.message : String(err), tooBig: false });
   }

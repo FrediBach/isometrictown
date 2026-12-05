@@ -6,7 +6,7 @@
  */
 import { BUILT, LABELS, type Label } from './image-tone';
 import { chamferDistance, type Zones } from './image-zones';
-import type { PinKindId } from './image-pins';
+import { TOWN_SITE_KINDS, type PinKindId, type TownSite } from './image-pins';
 import type { Town } from './tiles';
 
 /**
@@ -445,6 +445,31 @@ export function sitesOf(town: Town): Partial<Record<PinKindId, [number, number][
     const s = town.controls.signals;
     for (let k = 0; k < s.length; k += 2) add('signals', s[k], s[k + 1]);
     for (const c of town.controls.crossings) add('crossing', c.x, c.y);
+  }
+  return out;
+}
+
+/**
+ * The town's own sites that show on the picture, for the pin panel and its markers (§10 of
+ * docs/plans/image-auto-placement.md): each listed kind's sites that the drawing shows at its
+ * scale (`drawn`), less those a pin of the same kind made, as fractions of the picture through
+ * `toPicture` (null where a point lies off it).
+ */
+export function townSites(town: Town, pins: readonly { kind: PinKindId; x: number; y: number }[], reach: number, toPicture: (x: number, y: number) => [number, number] | null, drawn: (kind: PinKindId) => boolean = () => true): TownSite[] {
+  const all = sitesOf(town);
+  const out: TownSite[] = [];
+  for (const kind of TOWN_SITE_KINDS) {
+    if (!drawn(kind)) continue;
+    const mine = pins.filter(p => p.kind === kind);
+    const list: TownSite[] = [];
+    for (const [x, y] of all[kind] ?? []) {
+      if (mine.some(p => Math.hypot(p.x - x, p.y - y) < reach)) continue;
+      const at = toPicture(x, y);
+      if (at) list.push({ kind, x: at[0], y: at[1] });
+    }
+    // Top to bottom, then left to right, so the numbers read down the picture.
+    list.sort((a, b) => a.y - b.y || a.x - b.x);
+    out.push(...list);
   }
   return out;
 }

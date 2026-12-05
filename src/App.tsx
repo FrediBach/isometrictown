@@ -14,7 +14,7 @@ import { TitleBlock } from './components/title-block';
 import { fitImage, type Placed } from './image-fit';
 import type { MaskEditing } from './components/mask-editor';
 import type { PinEditing } from './components/pin-layer';
-import { newPin, PIN_KINDS, PINS_MAX, type PinKindId, type PinOutcomes } from './image-pins';
+import { newPin, PIN_KINDS, PINS_MAX, type PinKindId, type PinOutcomes, type TownSite } from './image-pins';
 import { recolor } from './plot';
 import { layout, panelCount, panelName, panelSvg } from './panels';
 import type { Settings } from './settings';
@@ -73,6 +73,9 @@ export function App() {
   const [maskId, setMaskId] = useState<string | null>(null);
   // The image-mode pin being edited, in the panel and over the preview.
   const [pinId, setPinId] = useState<string | null>(null);
+  // The town's own sites over the preview, and the one picked to pin.
+  const [showSites, setShowSites] = useState(false);
+  const [site, setSite] = useState<TownSite | null>(null);
   // Bumped by a reset, so sections that keep their own drafts and undo history start afresh.
   const [resets, setResets] = useState(0);
 
@@ -309,6 +312,28 @@ export function App() {
       setCatalogueOpen(false);
     }
     : undefined;
+  // The town's own sites in the drawing on show; a site picked in an earlier drawing stays picked while it stands.
+  const sites = image ? result?.sites : undefined;
+  const siteAt = site && sites ? sites.findIndex((s) => s.kind === site.kind && Math.abs(s.x - site.x) < 1e-9 && Math.abs(s.y - site.y) < 1e-9) : -1;
+  const selectSite = (i: number | null) => {
+    setSite(i === null || !sites ? null : sites[i]);
+    if (i !== null) setShowSites(true);
+  };
+  const townSites = sites && pic ? {
+    sites,
+    selected: siteAt >= 0 ? siteAt : null,
+    onSelect: selectSite,
+    shown: showSites,
+    onShow: setShowSites,
+    onPin: (s: TownSite) => {
+      if (set.imagePins.length >= PINS_MAX) return;
+      const pin = newPin(s.kind, set.imagePins, s.x, s.y);
+      change('imagePins', [...set.imagePins, pin]);
+      setSite(null);
+      selectPin(pin.id);
+    },
+  } : undefined;
+  const siteMarkers = townSites && showSites && pic ? { sites: townSites.sites, selected: townSites.selected, placed: fitImage(rect, pic.w, pic.h, set.imageFit, set.imageFocus), picture: pic, onSelect: selectSite } : null;
 
   return (
     <div className={cn('grid h-screen', full ? 'grid-cols-1' : 'grid-cols-[380px_1fr] max-[900px]:h-auto max-[900px]:grid-cols-1')}>
@@ -316,7 +341,7 @@ export function App() {
       <aside hidden={full} className="relative overflow-y-auto border-r border-black/20 bg-background px-[18px] pt-[18px] pb-10 max-[900px]:overflow-visible max-[900px]:border-r-0 max-[900px]:border-b max-[900px]:p-4">
         <SettingsContext value={settings}>
           <TitleBlock onPalette={setPens} />
-          <SourceSection onGoTo={goTo} onMapMove={onMapMove} onMapReady={onMapReady} onSource={setSource} picture={picture} onFile={(f) => void chooseImage(f)} mask={maskId} onMask={selectMask} pin={pinId} onPin={selectPin} onAddPin={addPin} pinOutcomes={pinOutcomes} />
+          <SourceSection onGoTo={goTo} onMapMove={onMapMove} onMapReady={onMapReady} onSource={setSource} picture={picture} onFile={(f) => void chooseImage(f)} mask={maskId} onMask={selectMask} pin={pinId} onPin={selectPin} onAddPin={addPin} pinOutcomes={pinOutcomes} townSites={townSites} />
           <ViewSection />
           <TownSection region={result?.region} />
           <LightSection />
@@ -342,7 +367,7 @@ export function App() {
           onCatalogue={openCatalogue}
           look={image ? { overlay, squint, onOverlay: setOverlay, onSquint: setSquint } : undefined}
         />
-        <Preview result={result} sheet={result?.sheet ?? layout(set).wall} layout={result?.layout ?? layout(set)} zoom={zoom} pens={set.pens} mono={set.mono} status={status} onPick={reroll} overlay={imageOverlay} squint={image && squint} masking={masking} pinning={pinning} />
+        <Preview result={result} sheet={result?.sheet ?? layout(set).wall} layout={result?.layout ?? layout(set)} zoom={zoom} pens={set.pens} mono={set.mono} status={status} onPick={reroll} overlay={imageOverlay} squint={image && squint} masking={masking} pinning={pinning} sites={siteMarkers} />
         {!full && <Stats result={result} look={scoreLook(set)} onPlot={openPlot} />}
       </main>
 

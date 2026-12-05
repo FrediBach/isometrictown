@@ -109,6 +109,12 @@ export type ImagePin = {
 
 /** Most pins a drawing keeps. */
 export const PINS_MAX = 48;
+
+/** One of the town's own sites, as the pin panel lists it: its kind, and where it stands on the picture, 0–1 across and down (`townSites()` in image-siting.ts). */
+export type TownSite = { kind: PinKindId; x: number; y: number };
+
+/** The kinds of the town's own sites the pin panel lists, in its order: the facilities Amenities sets, not the street controls. */
+export const TOWN_SITE_KINDS: readonly PinKindId[] = ['townhall', 'worship', 'school', 'hospital', 'fire', 'cemetery', 'castle', 'fountain', 'statue', 'football', 'tennis', 'basketball', 'track', 'pool', 'playground', 'campsite', 'parking', 'fuel', 'bus', 'shop'];
 /** The smallest and largest circle a ground pin takes, as a share of the picture's shorter side. */
 export const PIN_RADIUS: [number, number] = [0.01, 0.3];
 /** A new ground pin's circle. */

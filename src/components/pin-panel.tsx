@@ -1,10 +1,11 @@
-import { useId } from 'react';
-import { EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react';
+import { useId, useState } from 'react';
+import { ChevronDownIcon, EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
+import { ToggleKey } from '@/components/ui/toggle-key';
 import { cn } from '@/lib/utils';
 import { useSettings } from '../app/settings-context';
-import { isGround, pinName, PIN_GROUPS, PIN_KINDS, PIN_FEATHER_MAX, PIN_RADIUS, type ImagePin, type PinKindId, type PinOutcomes } from '../image-pins';
+import { isGround, pinName, PIN_GROUPS, PIN_KINDS, PIN_FEATHER_MAX, PIN_RADIUS, PINS_MAX, TOWN_SITE_KINDS, type ImagePin, type PinKindId, type PinOutcomes, type TownSite } from '../image-pins';
 import { Hint } from './fields';
 import { PIN_ICONS } from './pin-icons';
 
@@ -26,6 +27,18 @@ type Props = {
   onSelect: (id: string | null) => void;
   /** What became of each pin in the drawing on show. */
   outcomes?: PinOutcomes;
+  /** The town's own sites in the drawing on show, which one is selected, and whether they show over the preview. */
+  town?: TownSites;
+};
+
+/** The town's own sites, for the panel to list and pin. */
+export type TownSites = {
+  sites: TownSite[];
+  selected: number | null;
+  onSelect: (i: number | null) => void;
+  shown: boolean;
+  onShow: (on: boolean) => void;
+  onPin: (site: TownSite) => void;
 };
 
 /**
@@ -33,7 +46,7 @@ type Props = {
  * pick, hide and remove them, a menu to add one of each kind, and the settings of the pin being
  * edited. Pins are dragged over the preview.
  */
-export function PinPanel({ selected, onSelect, onAdd, outcomes }: Props) {
+export function PinPanel({ selected, onSelect, onAdd, outcomes, town }: Props) {
   const { set, change } = useSettings();
   const pins = set.imagePins;
   const pin = pins.find((p) => p.id === selected);
@@ -105,6 +118,86 @@ export function PinPanel({ selected, onSelect, onAdd, outcomes }: Props) {
         </Hint>
       )}
       {pin && <PinSettings key={pin.id} pin={pin} name={pinName(pin, pins)} made={pin.off ? undefined : outcomes?.[pin.id]} update={update} onDone={() => onSelect(null)} />}
+      {town && <TownSiteList {...town} full={pins.length >= PINS_MAX} />}
+    </div>
+  );
+}
+
+/**
+ * What the town placed of its own accord in the drawing on show, by kind (§10 of
+ * docs/plans/image-auto-placement.md): a key shows them over the preview as faint symbols; pick
+ * one, here or on the preview, and Pin it keeps it where it is whatever else changes.
+ */
+function TownSiteList({ sites, selected, onSelect, shown, onShow, onPin, full }: TownSites & { full: boolean }) {
+  const [open, setOpen] = useState<PinKindId | null>(null);
+  const chosen = selected === null ? undefined : sites[selected];
+  // The kind of the selected site is open, wherever it was picked.
+  const unfolded = chosen?.kind ?? open;
+  const kinds = TOWN_SITE_KINDS.filter((k) => sites.some((s) => s.kind === k));
+  return (
+    <div className="mt-4">
+      <div className="mb-1.5 flex items-baseline justify-between gap-2">
+        <span className="text-[13px] font-semibold">Placed by the town</span>
+        <span className="readout text-[11px] text-muted-foreground">{sites.length} {sites.length === 1 ? 'site' : 'sites'}</span>
+      </div>
+      <ToggleKey pressed={shown} onPressedChange={onShow}>Show on the preview</ToggleKey>
+      {kinds.length > 0 && (
+        <ul className="m-0 mt-2 list-none border-t p-0">
+          {kinds.map((k) => {
+            const Icon = PIN_ICONS[k];
+            const mine = sites.map((s, i) => [s, i] as const).filter(([s]) => s.kind === k);
+            const expanded = unfolded === k;
+            return (
+              <li key={k} className="border-b">
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => {
+                    setOpen(expanded ? null : k);
+                    if (chosen) onSelect(null);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-sm px-1.5 py-1.5 text-left text-[13px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{PIN_KINDS[k].label}</span>
+                  <span className="readout ml-auto shrink-0 text-[11px] text-muted-foreground">{mine.length}</span>
+                  <ChevronDownIcon aria-hidden className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
+                </button>
+                {expanded && (
+                  <ul className="m-0 mb-1 list-none p-0 pl-6">
+                    {mine.map(([s, i], n) => {
+                      const on = i === selected;
+                      return (
+                        <li key={i} className={cn('flex items-center gap-1 rounded-sm', on && 'bg-muted/60')}>
+                          <button
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() => onSelect(on ? null : i)}
+                            className="flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-1 text-left text-[12px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                          >
+                            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full ring-1', on ? 'bg-signal ring-signal' : 'ring-input')} />
+                            <span className="truncate">{`${PIN_KINDS[k].label} ${n + 1}`}</span>
+                          </button>
+                          {on && (
+                            <button type="button" className={cn(TEXT_BUTTON, 'mr-1.5 text-foreground')} disabled={full} title={full ? `There are already ${PINS_MAX} pins` : undefined} onClick={() => onPin(s)}>
+                              Pin it
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <Hint className="mt-2">
+        {sites.length
+          ? 'The town’s own schools, churches, pitches and shops, as Amenities sets them. Pick one, here or over the preview, and pin it to keep it where it stands whatever else you change.'
+          : 'At this Amenities the town adds nothing of its own beside the pins.'}
+      </Hint>
     </div>
   );
 }

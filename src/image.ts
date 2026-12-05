@@ -24,11 +24,11 @@ import { plotDensity } from './image-density';
 import { ALLOTMENTS, cropShare, FIELDS, landOf, patchwork, treesOf } from './image-ground';
 import { imageHeights } from './image-heights';
 import { tune, type Prediction, type Seen } from './image-tune';
-import { fitImage } from './image-fit';
+import { fitImage, toImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
 import { readImage, remapTarget, targetGrid, type Target } from './image-read';
-import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinOutcomes, type PlacedPin } from './image-pins';
-import { amenityFactor, homesOf, type Homes } from './image-siting';
+import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinKindId, type PinOutcomes, type PlacedPin, type TownSite } from './image-pins';
+import { amenityFactor, homesOf, townSites, type Homes } from './image-siting';
 import { cropOdds, fieldHints, SiteFit } from './image-cues';
 import { streets, tramRoute, type Graph } from './image-streets';
 import { chamferDistance, labelAt, zone, type Zones } from './image-zones';
@@ -36,6 +36,7 @@ import { LABELS } from './image-tone';
 import { reachHeight, streamShapes } from './render';
 import { hash } from './rng';
 import { corners } from './shape';
+import { LOD, shows, type Rule } from './lod';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { IMAGE_STYLE, STYLES, type Region, type Style, type StyleId } from './styles';
 import { empty, type Shape, type Town, type Way } from './tiles';
@@ -82,7 +83,7 @@ export function imageRegion(set: Settings): Region {
 }
 
 /** Everything a drawing from an image needs: the drawn-as settings, the camera, the target, the land plan and the town. */
-export type Scene = { tintedSource?: Picture; set: Settings; cam: Camera; frame: Frame; box: [number, number, number, number]; target: Target; zones: Zones; streets: Graph; blocks: Block[]; town: Town; region: Region; style: Style; prediction?: Prediction; /** The settings masks change over parts of the picture, on the target's grid. */ masks?: MaskField; /** What became of each pin. */ pins?: PinOutcomes; /** Who lives where, and the settlements they make. */ homes?: Homes };
+export type Scene = { tintedSource?: Picture; set: Settings; cam: Camera; frame: Frame; box: [number, number, number, number]; target: Target; zones: Zones; streets: Graph; blocks: Block[]; town: Town; region: Region; style: Style; prediction?: Prediction; /** The settings masks change over parts of the picture, on the target's grid. */ masks?: MaskField; /** What became of each pin. */ pins?: PinOutcomes; /** Who lives where, and the settlements they make. */ homes?: Homes; /** The town's own sites on the picture, for the pin panel. */ sites?: TownSite[] };
 
 /**
  * Settings the layout depends on. Colour zoning uses the Classic pens on white paper.
@@ -168,7 +169,17 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   const town = structuredClone(built.town);
   imageHeights(town, target, cam, drawn, layout.context, masks);
   revealMonuments(town, layout.context, pins, drawn);
-  return { ...scene, blocks: layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, layout, drawn.scale, built.pinsMade) : undefined };
+  // The town's own sites, on the picture, beside the pins: those whose marks the drawing shows.
+  const placed = fitImage(cam.rect, pic.w, pic.h, drawn.imageFit, drawn.imageFocus);
+  const sites = townSites(town, pins, pinReach(drawn.scale), (x, y) => {
+    if (cam.panelAtGround(x, y) < 0) return null;
+    const [px, py] = toImage(placed, cam.sx(x, y), cam.sy(x, y, 0));
+    return px < 0 || py < 0 || px > pic.w || py > pic.h ? null : [px / pic.w, py / pic.h];
+  }, (kind) => {
+    const mark = SITE_MARKS[kind];
+    return !mark || shows(cam, mark[0], mark[1]);
+  });
+  return { ...scene, blocks: layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, layout, drawn.scale, built.pinsMade) : undefined, sites };
 }
 
 /** Where each kind of landmark pin finds what it asked for in the town. */
@@ -419,6 +430,15 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   imageHeights(town, target, cam, set, ctx, set.imageRelief > 0 ? masks : undefined);
   return { town, blocks, prediction, pinsMade };
 }
+
+/**
+ * The marks small kinds of the town's own sites make: the level-of-detail rule the renderer draws
+ * each by, and its size where it isn't the rule's own. Buildings and grounds show at any scale.
+ */
+const SITE_MARKS: Partial<Record<PinKindId, [Rule, number?]>> = {
+  shop: [LOD.shopfront], bus: [LOD.busStop], playground: [LOD.playground], fountain: [LOD.fountain, 6.8], statue: [LOD.fountain, 5.95],
+  football: [LOD.pitch, 58], tennis: [LOD.pitch, 26], basketball: [LOD.pitch, 30], track: [LOD.pitch, 90], fuel: [LOD.fuel],
+};
 
 /** Land a village or town lives on, and how far out from it orchards ring it, m. */
 const RESIDENTIAL = new Set(['suburb', 'rows', 'old', 'blocks']);

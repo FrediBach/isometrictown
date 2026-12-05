@@ -21,7 +21,7 @@ import { Caption, FoldingSection, Hint, KeyGrid, SliderField } from './fields';
 import { ImageWell } from './image-well';
 import { activeMasks, mainValue } from '../image-masks';
 import { MaskPanel } from './mask-panel';
-import { PinPanel } from './pin-panel';
+import { PinPanel, type TownSites } from './pin-panel';
 import type { PinKindId, PinOutcomes } from '../image-pins';
 import { InviteDialog } from './invite-dialog';
 import { PANEL_GAP_MAX, PANELS_MAX } from '../panels';
@@ -50,10 +50,11 @@ type SourceSectionProps = {
   onPin: (id: string | null) => void;
   onAddPin?: (kind: PinKindId) => void;
   pinOutcomes?: PinOutcomes;
+  townSites?: TownSites;
 };
 
 /** Where the town comes from: a place on the map, or an image it is laid out to look like. */
-export function SourceSection({ onGoTo, onMapMove, onMapReady, onSource, picture, onFile, mask, onMask, pin, onPin, onAddPin, pinOutcomes }: SourceSectionProps) {
+export function SourceSection({ onGoTo, onMapMove, onMapReady, onSource, picture, onFile, mask, onMask, pin, onPin, onAddPin, pinOutcomes, townSites }: SourceSectionProps) {
   const { set } = useSettings();
   const image = set.source === 'image';
   const [unlocked, setUnlocked] = useState(imageUnlocked);
@@ -88,7 +89,7 @@ export function SourceSection({ onGoTo, onMapMove, onMapReady, onSource, picture
           ? <ImageSource picture={picture} onFile={onFile} />
           : <PlaceSection onGoTo={onGoTo} onMapMove={onMapMove} onMapReady={onMapReady} />}
       </FoldingSection>
-      {image && <ImageSections picture={picture} mask={mask} onMask={onMask} pin={pin} onPin={onPin} onAddPin={onAddPin} pinOutcomes={pinOutcomes} />}
+      {image && <ImageSections picture={picture} mask={mask} onMask={onMask} pin={pin} onPin={onPin} onAddPin={onAddPin} pinOutcomes={pinOutcomes} townSites={townSites} />}
     </>
   );
 }
@@ -114,7 +115,7 @@ function ImageSource({ picture, onFile }: Pick<SourceSectionProps, 'picture' | '
   );
 }
 
-function ImageSections({ picture, mask, onMask, pin, onPin, onAddPin, pinOutcomes }: Pick<SourceSectionProps, 'picture' | 'mask' | 'onMask' | 'pin' | 'onPin' | 'onAddPin' | 'pinOutcomes'>) {
+function ImageSections({ picture, mask, onMask, pin, onPin, onAddPin, pinOutcomes, townSites }: Pick<SourceSectionProps, 'picture' | 'mask' | 'onMask' | 'pin' | 'onPin' | 'onAddPin' | 'pinOutcomes' | 'townSites'>) {
   const { set, change } = useSettings();
   const count = set.imageMasks.length;
   const pins = set.imagePins.length;
@@ -129,7 +130,7 @@ function ImageSections({ picture, mask, onMask, pin, onPin, onAddPin, pinOutcome
       </FoldingSection>
       <FoldingSection index={3} title="Pins" summary={`${pins} ${pins === 1 ? 'pin' : 'pins'}${missed ? `, ${missed} with no room` : ''}`}>
         <NumberSetting name="imageAmenities" label="Amenities" min={0} max={2} step={0.01} hint="How many schools, churches, shops, pitches and other facilities the town provides on its own, beside the pins. 100% is as real towns have them; at 0 the town has only what the pins ask for." />
-        <PinPanel selected={pin} onSelect={onPin} onAdd={onAddPin} outcomes={pinOutcomes} />
+        <PinPanel selected={pin} onSelect={onPin} onAdd={onAddPin} outcomes={pinOutcomes} town={townSites} />
       </FoldingSection>
       <FoldingSection index={4} title="Image tone" summary={`${FORMAT.likeness(set.likeness)} likeness`}>
         <NumberSetting name="imageLight" label="Brightness" min={-1} max={1} step={0.05} />

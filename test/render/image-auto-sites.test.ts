@@ -116,6 +116,33 @@ describe("the town's own sites", () => {
   });
 });
 
+describe("the town's own sites in the pin panel", () => {
+  const plain = imageScene(pic, base);
+
+  test('the scene lists them by kind, on the picture, and Pin it keeps one where it stands', () => {
+    const sites = plain.sites!;
+    expect(sites.length).toBeGreaterThan(10);
+    for (const s of sites) {
+      expect(s.x).toBeGreaterThanOrEqual(0);
+      expect(s.x).toBeLessThanOrEqual(1);
+      expect(s.y).toBeGreaterThanOrEqual(0);
+      expect(s.y).toBeLessThanOrEqual(1);
+    }
+    const school = sites.find((s) => s.kind === 'school')!;
+    const pitch = sites.find((s) => s.kind === 'football')!;
+    const pins = [pin(school.kind, school.x, school.y), pin(pitch.kind, pitch.x, pitch.y)];
+    const pinned = imageScene(pic, { ...base, imagePins: pins });
+    // The town makes each pin, and lists no site of its own of that kind where it stands.
+    expect(pinned.pins).toEqual({ [pins[0].id]: true, [pins[1].id]: true });
+    for (const p of [school, pitch]) expect(pinned.sites!.some((s) => s.kind === p.kind && Math.hypot(s.x - p.x, s.y - p.y) < 0.01)).toBe(false);
+    // The pinned school stands where the town's own stood, give or take a lot.
+    const fit = fitImage(pinned.cam.rect, pic.w, pic.h, pinned.set.imageFit, pinned.set.imageFocus);
+    const [sx, sy] = toSheet(fit, school.x * pic.w, school.y * pic.h);
+    const [gx, gy] = pinned.cam.ground(sx, sy);
+    expect(pinned.town.tagged.some((t) => t.building === 'school' && Math.hypot(t.x - gx, t.y - gy) < 60)).toBe(true);
+  });
+});
+
 describe("the town's own recreation", () => {
   const plain = imageScene(pic, base);
   const own = facilities(plain);

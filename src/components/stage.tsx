@@ -12,6 +12,7 @@ import { panelCount, panelOrigin, type Layout } from '../panels';
 import { DrawingProgress } from './drawing-progress';
 import { MaskEditor, type MaskEditing } from './mask-editor';
 import { PinLayer, type PinEditing } from './pin-layer';
+import { SiteLayer, type SiteMarkers } from './site-layer';
 import { PenDot } from './title-block';
 
 export type Zoom = 'fit' | '0.5' | '1' | '2';
@@ -120,12 +121,14 @@ type PreviewProps = {
   masking?: MaskEditing | null;
   /** In image mode, the pin being edited over the drawing, to drag. */
   pinning?: PinEditing | null;
+  /** In image mode, the town's own sites over the drawing, to see and pick. */
+  sites?: SiteMarkers | null;
 };
 
 /** How far Squint blurs, mm on the sheet: about what arm's length does to a pen line. */
 const SQUINT_MM = 1.5;
 
-export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPick, overlay, squint = false, masking, pinning }: PreviewProps) {
+export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPick, overlay, squint = false, masking, pinning, sites }: PreviewProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLDivElement>(null);
@@ -214,13 +217,28 @@ export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPic
         >
           {several && <Sheets layout={layout} sheet={sheet} />}
           <div ref={ink} className="relative size-full" style={squint ? { filter: `blur(calc(var(--mm) * ${SQUINT_MM}))` } : undefined} />
-          {overlay && <ImageOverlay {...overlay} sheet={sheet} />}
-          {pinning && !masking && <PinLayer {...pinning} sheet={sheet} />}
-          {masking && <MaskEditor {...masking} sheet={sheet} />}
+          <ImageLayers overlay={overlay} sites={sites} pinning={pinning} masking={masking} sheet={sheet} />
         </div>
       </div>
       <DrawingProgress status={status} />
     </div>
+  );
+}
+
+/**
+ * Image mode's layers over the drawing: the image itself, and one of the town's own sites, the pin
+ * being edited, or the mask being edited, in that order of precedence.
+ */
+function ImageLayers({ overlay, sites, pinning, masking, sheet }: Pick<PreviewProps, 'overlay' | 'sites' | 'pinning' | 'masking'> & { sheet: [number, number] }) {
+  let editor = null;
+  if (masking) editor = <MaskEditor {...masking} sheet={sheet} />;
+  else if (pinning) editor = <PinLayer {...pinning} sheet={sheet} />;
+  else if (sites) editor = <SiteLayer {...sites} sheet={sheet} />;
+  return (
+    <>
+      {overlay && <ImageOverlay {...overlay} sheet={sheet} />}
+      {editor}
+    </>
   );
 }
 
