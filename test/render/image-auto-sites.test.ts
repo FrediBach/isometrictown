@@ -9,7 +9,8 @@ import { sitesOf } from '@/image-siting';
 import { toSheet, fitImage } from '@/image-fit';
 import type { ImageMask } from '@/image-masks';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
-import { PICTURES } from '../support/pictures';
+import { paint, PICTURES } from '../support/pictures';
+import { ringArea } from '@/geo';
 
 const pic = PICTURES.gradient();
 const base: Settings = { ...structuredClone(DEFAULT_SETTINGS), source: 'image', image: pic.id, imageName: pic.name, scale: 2500, tilt: 40, power: false, sheet: 'a3' };
@@ -255,6 +256,38 @@ describe("the town's own monuments and keeps", () => {
     const found = central.town.pois.filter((p) => p.cls === 'castle');
     expect(found.length).toBeGreaterThan(0);
     for (const k of found) expect(central.homes!.settlements.some((s) => (s.fabric.old ?? 0) > 0 && Math.hypot(s.x - k.x, s.y - k.y) < 3000)).toBe(true);
+  });
+});
+
+describe("the town's own ground", () => {
+  test('farmland in rows becomes vineyards, their rows running with the picture, where Likeness lets it count', () => {
+    // Plain farmland on the left half, rows at a slant on the right, all held as fields by a pin.
+    const vines = paint('Vines', (u, v) => (u > 0.5 ? (Math.sin((u * 300 + v * 200 * 0.6) * Math.PI / 2) > 0 ? [80, 110, 50] : [170, 180, 120]) : [125, 145, 80]));
+    const field = { ...newPin('field', [], 0.5, 0.5), r: 0.6, feather: 0 };
+    const at = (likeness: number) => imageScene(vines, { ...base, image: vines.id, imageName: vines.name, likeness, imagePins: [field] });
+    const right = (s: ReturnType<typeof imageScene>) => s.town.cover.filter((a) => ['farmland', 'orchard', 'vineyard'].includes(a.cls) && s.cam.sx(...centreOf(a.shape[0].pts)) > (s.cam.rect[0] + s.cam.rect[2]) / 2);
+    const seen = at(0.6), blind = at(0);
+    const vineyards = right(seen).filter((a) => a.cls === 'vineyard');
+    expect(vineyards.length).toBeGreaterThan(3 * Math.max(1, right(blind).filter((a) => a.cls === 'vineyard').length));
+    for (const a of vineyards.filter((a) => a.rows)) {
+      const [x, y] = centreOf(a.shape[0].pts), [ux, uy] = a.rows!;
+      const sx = seen.cam.sx(x + ux, y + uy) - seen.cam.sx(x, y), sy = seen.cam.sy(x + ux, y + uy, 0) - seen.cam.sy(x, y, 0);
+      // Across the stripes' gradient, (1, 0.4) in the picture, within about 20°.
+      expect(Math.abs(sx + 0.4 * sy) / Math.hypot(sx, sy) / Math.hypot(1, 0.4)).toBeLessThan(0.35);
+    }
+    expect(vineyards.some((a) => a.rows)).toBe(true);
+  });
+
+  test('stone shows more in the mountains than on the polders, and marsh grows wider in wet countries than dry', () => {
+    // At 1:8000, where the gradient has open land wide enough for outcrops.
+    const rock = (style: Settings['style']) => imageScene(pic, { ...base, scale: 8000, style }).town.cover.filter((a) => a.cls === 'rock').length;
+    expect(rock('alpine')).toBeGreaterThan(2 * Math.max(1, rock('dutch')));
+    // The disc at 1:8000 is a lake in meadow.
+    const disc = PICTURES.disc();
+    const marsh = (style: Settings['style']) => imageScene(disc, { ...base, image: disc.id, imageName: disc.name, scale: 8000, style }).town.cover
+      .filter((a) => a.cls === 'wetland').reduce((sum, a) => sum + Math.abs(ringArea(a.shape[0].pts)), 0);
+    expect(marsh('dutch')).toBeGreaterThan(1.4 * marsh('central'));
+    expect(marsh('arid')).toBeLessThan(0.5 * marsh('central'));
   });
 });
 

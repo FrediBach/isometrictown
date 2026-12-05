@@ -9,7 +9,7 @@ import type { Camera } from './camera';
 import { DARKEST, type Target } from './image-read';
 import { blur, LABELS, lightnessAt, material, siteMaterial, type SiteLook } from './image-tone';
 import type { ZonePin, Zones } from './image-zones';
-import { ringArea } from './geo';
+import { pointInRing, ringArea } from './geo';
 import { corners } from './shape';
 
 type Cam = Pick<Camera, 'sx' | 'sy' | 'ground'>;
@@ -474,4 +474,81 @@ export function discCue(target: Target, cam: Pick<Camera, 'sx' | 'sy'>, x: numbe
   const pale = Math.min(middle, disc) - outside;
   const loop = Math.min(ring - middle, ring - outside);
   return Math.max(0, Math.min(1, Math.max(pale, loop) / LOOK_FULL));
+}
+
+/** The share of a parcel's cells on an edge of the picture below which it shows no texture, and the tone a dotted texture is plainest at. */
+const TEXTURE_LEAST = 0.04;
+const TEXTURE_FULL = 0.12;
+
+/**
+ * How plainly the picture shows a crop over a parcel (ring, local metres), 0–1 each: rows, a
+ * textured patch whose contours all run one way, as a vineyard's do; dots, a textured patch with
+ * no one way, as an orchard's trees make; the way the rows run, brought onto the ground; and the
+ * parcel's mean tone. Null where none of the picture shows there.
+ */
+export function cropLook(target: Target, cam: Cam, ring: readonly number[]): { rows: number; dots: number; tone: number; axis?: [number, number] } | null {
+  const t = target;
+  const sheet: number[] = [];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let k = 0; k < ring.length; k += 2) {
+    const sx = cam.sx(ring[k], ring[k + 1]), sy = cam.sy(ring[k], ring[k + 1], 0);
+    sheet.push(sx, sy);
+    x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+  }
+  const i0 = Math.max(0, Math.floor((x0 - t.x0) / t.cell)), i1 = Math.min(t.W - 1, Math.floor((x1 - t.x0) / t.cell));
+  const j0 = Math.max(0, Math.floor((y0 - t.y0) / t.cell)), j1 = Math.min(t.H - 1, Math.floor((y1 - t.y0) / t.cell));
+  let n = 0, tone = 0, edges = 0, coherent = 0, c2 = 0, s2 = 0;
+  for (let j = j0; j <= j1; j += 2)
+    for (let i = i0; i <= i1; i += 2) {
+      const c = j * t.W + i;
+      if (t.weight[c] < 0.5 || !pointInRing(t.x0 + (i + 0.5) * t.cell, t.y0 + (j + 0.5) * t.cell, sheet)) continue;
+      n++;
+      tone += t.tone[c];
+      if (t.edge[c] > 0.15) edges++;
+      coherent += t.coherence[c];
+      c2 += t.coherence[c] * Math.cos(2 * t.dir[c]);
+      s2 += t.coherence[c] * Math.sin(2 * t.dir[c]);
+    }
+  if (n < 8) return null;
+  const texture = Math.max(0, Math.min(1, (edges / n - TEXTURE_LEAST) / (TEXTURE_FULL - TEXTURE_LEAST)));
+  const one = coherent > 0 ? Math.hypot(c2, s2) / coherent : 0;
+  const mean = tone / n;
+  let axis: [number, number] | undefined;
+  if (one > 0.3) {
+    const a = Math.atan2(s2, c2) / 2, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const [gx, gy] = cam.ground(cx, cy), [hx, hy] = cam.ground(cx + Math.cos(a), cy + Math.sin(a));
+    const len = Math.hypot(hx - gx, hy - gy);
+    if (len) axis = [(hx - gx) / len, (hy - gy) / len];
+  }
+  return { rows: texture * one * (coherent / n), dots: texture * (1 - one) * (1 - Math.abs(2 * mean - 1)), tone: mean, axis };
+}
+
+/** How strongly rows in the picture ask for a vineyard, and a dotted texture for an orchard, against the tone gain, at full Likeness. */
+const ROWS_ASK = 3;
+const DOTS_ASK = 2;
+
+/**
+ * How much the picture asks for each crop on a farm parcel, as a factor on its odds (§9.1 of
+ * docs/plans/image-auto-placement.md): the ink each crop lays down against a plain field's,
+ * rows for a vineyard (with the way they run) and a dotted texture for an orchard, as far as
+ * Likeness lets the picture count there.
+ */
+export function cropOdds(target: Target, cam: Cam, scale: number, tilt: number, likeness: (x: number, y: number) => number) {
+  const field = toneOfInk(material('field', 0.5, 1, scale, tilt));
+  const own = { orchard: toneOfInk(siteMaterial('orchard', scale, tilt)), vineyard: toneOfInk(siteMaterial('vineyard', scale, tilt)) };
+  const gain = (t: number, kind: 'orchard' | 'vineyard') => Math.max(-GAIN_MOST, Math.min(GAIN_MOST, (Math.abs(t - field) - Math.abs(t - own[kind])) / GAIN_STEP));
+  return (ring: number[]) => {
+    let x = 0, y = 0;
+    for (let k = 0; k < ring.length; k += 2) { x += ring[k]; y += ring[k + 1]; }
+    const w = Math.max(0, Math.min(1, likeness((2 * x) / ring.length, (2 * y) / ring.length)));
+    if (!w) return undefined;
+    const look = cropLook(target, cam, ring);
+    if (!look) return undefined;
+    return {
+      // Rows plain enough to show in a picture are vines more often than fruit trees.
+      orchard: Math.exp(w * (gain(look.tone, 'orchard') + DOTS_ASK * look.dots - ROWS_ASK * look.rows)),
+      vineyard: Math.exp(w * (gain(look.tone, 'vineyard') + ROWS_ASK * look.rows)),
+      rows: look.rows > 0.2 ? look.axis : undefined,
+    };
+  };
 }

@@ -601,17 +601,18 @@ export function materialColour(label: Label, level: number, warmth: number, set:
   return lab;
 }
 
-/** Kinds of site the town sets out whose look is measured, so the planner can weigh it against the picture. */
-export const SITE_LOOKS = ['football', 'tennis', 'basketball', 'track', 'pool', 'parking', 'cemetery', 'playground'] as const;
+/** Kinds of site the town sets out, and crops it plants, whose look is measured so the planner can weigh it against the picture. */
+export const SITE_LOOKS = ['football', 'tennis', 'basketball', 'track', 'pool', 'parking', 'cemetery', 'playground', 'orchard', 'vineyard'] as const;
 export type SiteLook = (typeof SITE_LOOKS)[number];
 
 /**
  * How much of each pen a kind of site lays down over its own footprint, as a share of the paper,
- * at each tilt and scale measured: sites of one kind set out on a meadow, drawn by the real
- * renderer and measured by `npm run calibrate -- --sites` (§3.7 of docs/plans/image-auto-placement.md).
+ * at each tilt and scale measured: sites of one kind set out on a meadow, or a crop over fields,
+ * drawn by the real renderer and measured by `npm run calibrate -- --sites` (§3.7 of
+ * docs/plans/image-auto-placement.md).
  */
 export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, number[]>>> = {
-  // Measured by npm run calibrate -- --sites at tilt 25°, 2026-12-04.
+  // Measured by npm run calibrate -- --sites at tilt 25°, 2026-12-05.
   25: {
     1000: {
       football: [0, 0, 0.103, 0, 0.005],
@@ -622,6 +623,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.015, 0, 0.001, 0.001, 0.277],
       cemetery: [0, 0, 0.014, 0, 0.095],
       playground: [0, 0, 0.007, 0, 0.182],
+      orchard: [0.032, 0, 0.299, 0, 0.002],
+      vineyard: [0, 0, 0.249, 0, 0.005],
     },
     2500: {
       football: [0, 0, 0.256, 0, 0.013],
@@ -632,6 +635,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.005, 0, 0.027, 0.024, 0.469],
       cemetery: [0.002, 0, 0.035, 0, 0.198],
       playground: [0, 0, 0.029, 0, 0.209],
+      orchard: [0, 0, 0.633, 0, 0.001],
+      vineyard: [0, 0, 0.213, 0, 0.002],
     },
     5000: {
       football: [0, 0, 0.443, 0, 0.017],
@@ -642,6 +647,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0, 0, 0.058, 0.006, 0.352],
       cemetery: [0, 0, 0.1, 0, 0],
       playground: [0, 0, 0.025, 0, 0],
+      orchard: [0, 0, 0.071, 0, 0.007],
+      vineyard: [0, 0, 0.209, 0, 0.007],
     },
     8000: {
       football: [0, 0, 0.044, 0, 0],
@@ -652,9 +659,11 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0, 0, 0.044, 0.027, 0.562],
       cemetery: [0, 0, 0.086, 0, 0],
       playground: [0, 0, 0.034, 0, 0.003],
+      orchard: [0, 0, 0.065, 0, 0.021],
+      vineyard: [0, 0, 0.202, 0, 0.021],
     },
   },
-  // Measured by npm run calibrate -- --sites at tilt 40°, 2026-12-04.
+  // Measured by npm run calibrate -- --sites at tilt 40°, 2026-12-05.
   40: {
     1000: {
       football: [0, 0, 0.076, 0, 0.004],
@@ -665,6 +674,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.028, 0, 0.003, 0, 0.212],
       cemetery: [0.012, 0, 0.019, 0, 0.055],
       playground: [0, 0, 0.007, 0, 0.13],
+      orchard: [0.024, 0, 0.188, 0, 0],
+      vineyard: [0, 0, 0.19, 0, 0],
     },
     2500: {
       football: [0, 0, 0.186, 0, 0.01],
@@ -675,6 +686,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0, 0, 0.015, 0, 0.359],
       cemetery: [0.006, 0, 0.042, 0, 0.124],
       playground: [0, 0, 0.018, 0, 0.223],
+      orchard: [0, 0, 0.406, 0, 0],
+      vineyard: [0, 0, 0.169, 0, 0.001],
     },
     5000: {
       football: [0, 0, 0.347, 0, 0.011],
@@ -685,6 +698,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.002, 0, 0.038, 0.006, 0.259],
       cemetery: [0, 0, 0.097, 0, 0],
       playground: [0, 0, 0.017, 0, 0],
+      orchard: [0, 0, 0.06, 0, 0.006],
+      vineyard: [0, 0, 0.166, 0, 0.006],
     },
     8000: {
       football: [0, 0, 0.036, 0, 0],
@@ -695,9 +710,11 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0, 0, 0.017, 0.006, 0.421],
       cemetery: [0, 0, 0.073, 0, 0.001],
       playground: [0, 0, 0.034, 0, 0.002],
+      orchard: [0, 0, 0.059, 0, 0.01],
+      vineyard: [0, 0, 0.161, 0, 0.01],
     },
   },
-  // Measured by npm run calibrate -- --sites at tilt 55°, 2026-12-04.
+  // Measured by npm run calibrate -- --sites at tilt 55°, 2026-12-05.
   55: {
     1000: {
       football: [0, 0, 0.064, 0, 0.003],
@@ -708,6 +725,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.021, 0, 0, 0, 0.192],
       cemetery: [0.016, 0, 0.021, 0, 0.033],
       playground: [0, 0, 0.001, 0, 0.087],
+      orchard: [0.053, 0, 0.133, 0, 0],
+      vineyard: [0, 0, 0.153, 0, 0],
     },
     2500: {
       football: [0, 0, 0.16, 0, 0.007],
@@ -718,6 +737,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.008, 0, 0.001, 0.003, 0.321],
       cemetery: [0.001, 0, 0.022, 0, 0.096],
       playground: [0, 0, 0.007, 0, 0.14],
+      orchard: [0, 0, 0.313, 0, 0.004],
+      vineyard: [0, 0, 0.159, 0, 0.004],
     },
     5000: {
       football: [0, 0, 0.311, 0, 0.01],
@@ -728,6 +749,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.001, 0, 0.01, 0, 0.233],
       cemetery: [0, 0, 0.098, 0, 0],
       playground: [0, 0, 0.009, 0, 0],
+      orchard: [0, 0, 0.056, 0, 0.007],
+      vineyard: [0, 0, 0.157, 0, 0.007],
     },
     8000: {
       football: [0, 0, 0.032, 0, 0],
@@ -738,6 +761,8 @@ export const SITE_MATERIALS: Record<number, Record<number, Record<SiteLook, numb
       parking: [0.001, 0, 0.022, 0.007, 0.358],
       cemetery: [0, 0, 0.072, 0, 0.001],
       playground: [0, 0, 0.014, 0, 0.001],
+      orchard: [0, 0, 0.054, 0, 0.013],
+      vineyard: [0, 0, 0.151, 0, 0.013],
     },
   },
 };

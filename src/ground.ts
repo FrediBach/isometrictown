@@ -111,7 +111,7 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
     const code = farmed === FIELD && B.set.abandon > 0 && left(B, 'fields', rect.cx, rect.cy, 9950, 0.6) ? MEADOW : farmed;
     const rings = a.shape.map((r) => r.pts);
     paper.fillMask(G.land, rings, code);
-    G.covers.push({ shape: a.shape, code, rect, pinnedOrchard: a.pinnedOrchard });
+    G.covers.push({ shape: a.shape, code, rect: a.rows ? { ...rect, ux: a.rows[0], uy: a.rows[1] } : rect, pinnedOrchard: a.pinnedOrchard });
     if (farmed === FIELD || code === ORCHARD || code === VINEYARD) {
       paper.fillMask(G.farms, rings);
       G.farmShapes.push(a.shape);

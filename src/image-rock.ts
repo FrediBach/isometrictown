@@ -4,10 +4,18 @@ import type { Occupancy } from './image-blocks';
 import { containsSite, Ground, Index } from './image-check';
 import type { PlacedPin } from './image-pins';
 import { toneAt, type Target } from './image-read';
+import type { StyleId } from './styles';
 import type { Area, Town } from './tiles';
 
-/** Fit exposed stone into meadow, with worked pits close to a road or farm track. */
-export function rockSites(town: Town, meadow: Area[], cam: Camera, target: Target, ground: Ground, occ: Occupancy, vary: (x: number, y: number, salt: number) => number, pins?: readonly PlacedPin[]): void {
+/**
+ * How much more exposed stone and how many more quarries each style has than the middling ones:
+ * more in the mountains and the north, almost none on the Dutch polders. Hand estimates until the
+ * amenity lab learns them (§9.3 of docs/plans/image-auto-placement.md).
+ */
+export const ROCK_RATE: Partial<Record<StyleId, number>> = { alpine: 2, nordic: 1.8, arid: 1.5, mediterranean: 1.3, antipodean: 1.2, central: 0.8, eastern: 0.8, french: 0.9, tropical: 0.6, dutch: 0.1 };
+
+/** Fit exposed stone into meadow, with worked pits close to a road or farm track, more or fewer of each by `rate`. */
+export function rockSites(town: Town, meadow: Area[], cam: Camera, target: Target, ground: Ground, occ: Occupancy, vary: (x: number, y: number, salt: number) => number, pins?: readonly PlacedPin[], rate = 1): void {
   if (!meadow.length) return;
   const index = new Index();
   meadow.forEach((a, i) => index.add(i, a.shape[0].pts));
@@ -55,7 +63,7 @@ export function rockSites(town: Town, meadow: Area[], cam: Camera, target: Targe
     for (let i = 2; i < w.pts.length; i += 2) {
       const dx = w.pts[i] - w.pts[i - 2], dy = w.pts[i + 1] - w.pts[i - 1], length = Math.hypot(dx, dy);
       const mx = w.pts[i] - dx / 2, my = w.pts[i + 1] - dy / 2;
-      if (length < 1 || vary(mx, my, 14784) > 0.22) continue;
+      if (length < 1 || vary(mx, my, 14784) > Math.min(0.9, 0.22 * rate)) continue;
       const radius = 23 + 14 * vary(mx, my, 14785);
       const offset = (radius + 2 + w.width / 2) * (vary(mx, my, 14786) < 0.5 ? -1 : 1);
       const x = mx - dy * offset / length, y = my + dx * offset / length;
@@ -65,7 +73,13 @@ export function rockSites(town: Town, meadow: Area[], cam: Camera, target: Targe
   const [x0, y0, x1, y1] = cam.region(0);
   for (let u = Math.floor(x0 / 120) * 120; u < x1; u += 120)
     for (let v = Math.floor(y0 / 120) * 120; v < y1; v += 120) {
+      // Fewer outcrops where the style has less stone; a second one in a cell where it has more.
+      if (rate < 1 && vary(u, v, 14791) >= rate) continue;
       const x = u + 30 + 60 * vary(u, v, 14787), y = v + 30 + 60 * vary(u, v, 14788);
       place(x, y, 11 + 15 * vary(x, y, 14789));
+      if (rate > 1 && vary(u, v, 14792) < rate - 1) {
+        const x2 = u + 60 * vary(u, v, 14793), y2 = v + 60 * vary(u, v, 14794);
+        place(x2, y2, 9 + 10 * vary(x2, y2, 14795));
+      }
     }
 }

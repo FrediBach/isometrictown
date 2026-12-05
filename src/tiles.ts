@@ -52,6 +52,8 @@ export type Area = {
   cls: string;
   /** Fruit trees explicitly planted on this parcel by an image pin. */
   pinnedOrchard?: boolean;
+  /** Which way an image-mode orchard's or vineyard's rows run, where the picture shows them; else along the parcel. */
+  rows?: [number, number];
   /** The image pin that reserved this site before the neighbouring buildings went up. */
   sitePin?: string;
   /** A site image mode set aside of its own accord before the neighbouring buildings went up. */

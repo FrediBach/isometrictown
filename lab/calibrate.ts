@@ -49,7 +49,7 @@ export function swatch(label: Label, level: number, warmth: number, scale = 2500
 }
 
 /** The landuse class each kind of site is drawn as. */
-const SITE_CLS: Record<SiteLook, string> = { football: 'pitch', tennis: 'pitch', basketball: 'pitch', track: 'track', pool: 'swimming_pool', parking: 'parking', cemetery: 'cemetery', playground: 'playground' };
+const SITE_CLS: Record<SiteLook, string> = { football: 'pitch', tennis: 'pitch', basketball: 'pitch', track: 'track', pool: 'swimming_pool', parking: 'parking', cemetery: 'cemetery', playground: 'playground', orchard: 'orchard', vineyard: 'vineyard' };
 
 /**
  * Mean coverage of each pen over the footprints of one kind of site (§3.7 of
@@ -65,8 +65,10 @@ export function siteSwatch(kind: SiteLook, scale = 2500, tilt = 40, keep = false
   const cell = 8;
   const W = Math.ceil((box[2] - box[0] + 2 * pad) / cell);
   const H = Math.ceil((box[3] - box[1] + 2 * pad) / cell);
-  // Car parks need a street to drive in from, so they stand among low suburbs; everything else on meadow.
-  const label = kind === 'parking' ? 'suburb' : 'meadow';
+  // Crops are planted over fields, as one pin wide enough to take them all asks; car parks need a
+  // street to drive in from, so they stand among low suburbs; everything else on meadow.
+  const crop = kind === 'orchard' || kind === 'vineyard';
+  const label = crop ? 'field' : kind === 'parking' ? 'suburb' : 'meadow';
   const zones: Zones = { x0: box[0] - pad, y0: box[1] - pad, cell, W, H, label: new Uint8Array(W * H).fill(LABELS.indexOf(label)), level: new Float32Array(W * H), warmth: new Float32Array(W * H).fill(1), sp: new Int32Array(W * H) };
   const region = imageRegion(set);
   const style = STYLES[region.style];
@@ -75,7 +77,10 @@ export function siteSwatch(kind: SiteLook, scale = 2500, tilt = 40, keep = false
   const [x0, y0, x1, y1] = cam.rect;
   const step = Math.max(12, 150 * cam.s);
   const pins: PlacedPin[] = [];
-  for (let sy = y0 + (y1 - y0) * 0.15; sy < y1 - (y1 - y0) * 0.15; sy += step)
+  if (crop) {
+    const [x, y] = cam.ground((x0 + x1) / 2, (y0 + y1) / 2);
+    pins.push({ id: 'p0', kind, sx: (x0 + x1) / 2, sy: (y0 + y1) / 2, sr: 2 * Math.hypot(x1 - x0, y1 - y0), sf: 0, x, y });
+  } else for (let sy = y0 + (y1 - y0) * 0.15; sy < y1 - (y1 - y0) * 0.15; sy += step)
     for (let sx = x0 + (x1 - x0) * 0.15; sx < x1 - (x1 - x0) * 0.15; sx += step) {
       const [x, y] = cam.ground(sx, sy);
       pins.push({ id: `p${pins.length}`, kind, sx, sy, sr: 0, sf: 0, x, y });
@@ -86,19 +91,22 @@ export function siteSwatch(kind: SiteLook, scale = 2500, tilt = 40, keep = false
   const g = { x0, y0, cell: 0.5, W: Math.floor((x1 - x0) / 0.5), H: Math.floor((y1 - y0) / 0.5) };
   const cov = coverage(drawing.pens, g, set.penWidth);
   const sum = [0, 0, 0, 0, 0];
-  let n = 0, sites = 0;
+  let n = 0;
   const at: [number, number][] = [];
-  for (const a of town.landuse) {
-    if (!a.sitePin || a.cls !== SITE_CLS[kind]) continue;
-    const ring = a.shape[0].pts;
-    const sheet: number[] = [];
+  // A crop over the middle of the sheet, clear of anything odd at its edges; a site over its own footprint.
+  const middle = [g.x0 + g.W * g.cell * 0.2, g.y0 + g.H * g.cell * 0.2, g.x0 + g.W * g.cell * 0.8, g.y0 + g.H * g.cell * 0.2, g.x0 + g.W * g.cell * 0.8, g.y0 + g.H * g.cell * 0.8, g.x0 + g.W * g.cell * 0.2, g.y0 + g.H * g.cell * 0.8];
+  const rings = crop ? [middle] : town.landuse.filter(a => a.sitePin && a.cls === SITE_CLS[kind]).map(a => {
+    const ring = a.shape[0].pts, sheet: number[] = [];
     for (let k = 0; k < ring.length; k += 2) sheet.push(cam.sx(ring[k], ring[k + 1]), cam.sy(ring[k], ring[k + 1], 0));
+    return sheet;
+  });
+  const sites = crop ? town.cover.filter(a => a.cls === kind).length : rings.length;
+  for (const sheet of rings) {
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
     for (let k = 0; k < sheet.length; k += 2) {
       bx0 = Math.min(bx0, sheet[k]); bx1 = Math.max(bx1, sheet[k]);
       by0 = Math.min(by0, sheet[k + 1]); by1 = Math.max(by1, sheet[k + 1]);
     }
-    sites++;
     at.push([(bx0 + bx1) / 2, (by0 + by1) / 2]);
     for (let j = Math.max(0, Math.floor((by0 - g.y0) / g.cell)); j <= Math.min(g.H - 1, Math.floor((by1 - g.y0) / g.cell)); j++)
       for (let i = Math.max(0, Math.floor((bx0 - g.x0) / g.cell)); i <= Math.min(g.W - 1, Math.floor((bx1 - g.x0) / g.cell)); i++) {

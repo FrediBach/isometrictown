@@ -9,7 +9,7 @@
  * zone builds, and a few landmarks (`image-buildings.ts`).
  */
 import { villageRailway } from './image-rail';
-import { rockSites } from './image-rock';
+import { ROCK_RATE, rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
@@ -21,7 +21,7 @@ import { buildingsOf, fieldBarns, landmarks, revealMonuments, ROW_LOT_MM, type B
 import { centre, Footprints, Ground, inShape } from './image-check';
 import { tintKey, tintPicture } from './image-tint';
 import { plotDensity } from './image-density';
-import { ALLOTMENTS, FIELDS, landOf, patchwork, treesOf } from './image-ground';
+import { ALLOTMENTS, cropShare, FIELDS, landOf, patchwork, treesOf } from './image-ground';
 import { imageHeights } from './image-heights';
 import { tune, type Prediction, type Seen } from './image-tune';
 import { fitImage } from './image-fit';
@@ -29,9 +29,10 @@ import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey,
 import { readImage, remapTarget, targetGrid, type Target } from './image-read';
 import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinOutcomes, type PlacedPin } from './image-pins';
 import { amenityFactor, homesOf, type Homes } from './image-siting';
-import { fieldHints, SiteFit } from './image-cues';
+import { cropOdds, fieldHints, SiteFit } from './image-cues';
 import { streets, tramRoute, type Graph } from './image-streets';
-import { labelAt, zone, type Zones } from './image-zones';
+import { chamferDistance, labelAt, zone, type Zones } from './image-zones';
+import { LABELS } from './image-tone';
 import { reachHeight, streamShapes } from './render';
 import { hash } from './rng';
 import { corners } from './shape';
@@ -236,14 +237,22 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
   };
 
   // Ground: each kind of open land from its zones' outline, fields as a patchwork.
-  const land = landOf(zones, { pins, cam });
+  const land = landOf(zones, { pins, cam }, style.id);
   town.water = land.water;
   town.waterCls = land.waterCls;
   town.plazas = land.plazas;
   const parks = land.parks;
   town.green = parks;
   town.wood = land.wood;
-  const fields = patchwork(land.fields, FIELDS, vary, { pins, cam });
+  // Crops by the style's shares, orchards ringing the villages, and where the picture asks for them.
+  const townDistance = Float32Array.from(zones.label, (l) => (RESIDENTIAL.has(LABELS[l]) ? 0 : Infinity));
+  chamferDistance(townDistance, zones.W, zones.H);
+  const nearTown = (x: number, y: number) => {
+    const i = Math.floor((x - zones.x0) / zones.cell), j = Math.floor((y - zones.y0) / zones.cell);
+    return i >= 0 && j >= 0 && i < zones.W && j < zones.H && townDistance[j * zones.W + i] * zones.cell <= ORCHARD_RING;
+  };
+  const crops = { share: cropShare(style.id), nearTown, look: cropOdds(target, cam, set.scale, set.tilt, localOf(masks, cam, 'likeness') ?? (() => set.likeness)) };
+  const fields = patchwork(land.fields, FIELDS, vary, { pins, cam }, crops);
   const allots = patchwork(land.allotments, ALLOTMENTS, vary);
   town.cover = [...land.cover, ...fields.cover, ...allots.cover];
 
@@ -285,7 +294,7 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
   const context = (): BuildContext => ({ cam, target, z: zones, set, style, box, vary, occ: occ.clone(), ground: new Ground(town), laid: new Footprints(),
     plazas: town.plazas.slice(0, squares), parks, paths, ways: st.ways, cores: st.cores, mmPerMetre, pins, homes });
   villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, () => buildingsOf(blocks, context()).buildings);
-  rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, new Ground(town), occ, vary, pins);
+  rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, new Ground(town), occ, vary, pins, ROCK_RATE[style.id] ?? 1);
   return { town, graph: st.graph, blocks, occ, zones, vary, paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade: st.pinsMade };
 }
 
@@ -410,6 +419,10 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   imageHeights(town, target, cam, set, ctx, set.imageRelief > 0 ? masks : undefined);
   return { town, blocks, prediction, pinsMade };
 }
+
+/** Land a village or town lives on, and how far out from it orchards ring it, m. */
+const RESIDENTIAL = new Set(['suburb', 'rows', 'old', 'blocks']);
+const ORCHARD_RING = 300;
 
 /** How far a park path's end may be from a street for a crossing at its gate, m. */
 const GATE_REACH = 12;
