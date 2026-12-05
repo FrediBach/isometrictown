@@ -134,13 +134,14 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   const target = read.target;
   const townKey = keyOf(pic, drawn, STRUCTURE) + layoutMasks;
   if (laid?.key !== townKey) {
-    const zoneKey = keyOf(pic, drawn, ZONING) + readMasks + masksKey(drawn.imageMasks, ZONE_KEYS) + zonePins;
+    const likeness = localOf(masks, cam, 'likeness');
+    // Playing fields the picture plainly shows lean to park, so the streets leave them open. The
+    // ground round each is the seed's own, so where there are any the seed zones the ground anew.
+    const fields = fieldHints(target, cam, drawn.scale, drawn.tilt, likeness ?? (() => drawn.likeness), SITE_SIZE.football, frameVary(frame, drawn.seed));
+    const zoneKey = keyOf(pic, drawn, ZONING) + readMasks + masksKey(drawn.imageMasks, ZONE_KEYS) + zonePins + (fields.length ? `seed ${drawn.seed}` : '');
     let zones = laid?.zones;
     if (!zones || laid?.zoneKey !== zoneKey) {
       note('Zoning the ground');
-      const likeness = localOf(masks, cam, 'likeness');
-      // Playing fields the picture plainly shows lean to park, so the streets leave them open.
-      const fields = fieldHints(target, cam, drawn.scale, drawn.tilt, likeness ?? (() => drawn.likeness), SITE_SIZE.football);
       zones = zone(target, reference, cam, [box[0] - PLAN_MARGIN, box[1] - PLAN_MARGIN, box[2] + PLAN_MARGIN, box[3] + PLAN_MARGIN], {
         likeness, neighbours: localOf(masks, cam, 'imageNeighbours'),
         townBias: localOf(masks, cam, 'imageTownBias'), water: localOf(masks, cam, 'imageWater'), districtSize: localOf(masks, cam, 'imageDistrictSize'),
@@ -235,17 +236,17 @@ export function imageLayout(zones: Zones, target: Target, set: Settings, cam: Ca
  * A town's ground, streets and blocks, before any site is chosen between them. It is kept as it
  * was laid out, so sites can be chosen again (`siteLayout()`) without laying the streets out again.
  */
+/** A hash per decision at a ground point, keyed as `B.key` keys it from the fictional frame, so it stays put when the view pans. */
+function frameVary(frame: Frame, seed: number): Vary {
+  return (x, y, salt) => hash(Math.round(frame.mx0 + x / frame.k), Math.round(frame.my0 + y / frame.k), seed, salt);
+}
+
 export type Streetscape = { town: Town; graph: Graph; blocks: Block[]; occ: Occupancy; zones: Zones; vary: Vary; paths: Way[]; ways: Way[]; cores: [number, number][]; squares: number; homes: Homes; pinsMade: string[] };
 
 /** Lay out a land plan's ground, streets and blocks, and what stands among them regardless of sites: piers, the railway, rock. */
 export function streetLayout(zones: Zones, target: Target, set: Settings, cam: Camera, frame: Frame, box: [number, number, number, number], style: Style, note: (text: string) => void = () => {}, masks?: MaskField, pins?: PlacedPin[]): Streetscape {
   const town = empty();
-  // Map-fixed keys, as `B.key` gives them, from the fictional frame.
-  const key = (x: number, y: number): [number, number] => [Math.round(frame.mx0 + x / frame.k), Math.round(frame.my0 + y / frame.k)];
-  const vary = (x: number, y: number, salt: number) => {
-    const k = key(x, y);
-    return hash(k[0], k[1], set.seed, salt);
-  };
+  const vary = frameVary(frame, set.seed);
 
   // Ground: each kind of open land from its zones' outline, fields as a patchwork.
   const land = landOf(zones, { pins, cam }, style.id);

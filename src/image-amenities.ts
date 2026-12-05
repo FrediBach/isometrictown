@@ -8,7 +8,7 @@ import { labelAt, type Zones } from './image-zones';
 import { BUILT, type Label, type SiteLook } from './image-tone';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
 import { choose, Coverage, edgeAt, settlementNear, type Settlement } from './image-siting';
-import { fitOf, PLAIN } from './image-cues';
+import { fieldGround, fitOf, PLAIN } from './image-cues';
 import { pathLength, walk } from './streets';
 import { bestRect, corners } from './shape';
 import { LOD } from './lod';
@@ -435,7 +435,7 @@ function townCemeteries(town: Town, ctx: AmenityContext, blocks: readonly Block[
   const sites: [number, number][] = town.landuse.filter(a => a.cls === 'cemetery' && a.sitePin).map(a => centre(a.shape[0].pts));
   const churches = blocks.flatMap(b => b.lots.filter(l => l.use === 'church').map(l => centre(lotRing(l))));
   const fields = new Footprints();
-  for (const f of ctx.fit?.fields(SITE_SIZE.football) ?? []) fields.add(f.ring);
+  for (const f of ctx.fit?.fields(SITE_SIZE.football) ?? []) fields.add(fieldGround(f, ctx.vary));
   const offFields = (q: number[]) => suitable(q) && !fields.touches(q);
   for (const s of [...h.settlements].sort((a, b) => b.seen - a.seen || a.id - b.id)) {
     const f = amount(...s.core);

@@ -11,6 +11,7 @@ import type { ImageMask } from '@/image-masks';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
 import { paint, PICTURES } from '../support/pictures';
 import { ringArea } from '@/geo';
+import { LABELS } from '@/image-tone';
 
 const pic = PICTURES.gradient();
 const base: Settings = { ...structuredClone(DEFAULT_SETTINGS), source: 'image', image: pic.id, imageName: pic.name, scale: 2500, tilt: 40, power: false, sheet: 'a3' };
@@ -234,6 +235,17 @@ describe("the picture's playing fields", () => {
   test("at Likeness 0 the picture doesn't place them", () => {
     const s = at(0);
     for (const p of pitches(s)) expect(inRect(s, p.sx, p.sy)).toBe(-1);
+  });
+
+  test('each seed lays out ground of its own round them, with a pitch on each still', () => {
+    const park = (s: ReturnType<typeof imageScene>) => Array.from(s.zones.label, (l) => l === LABELS.indexOf('park'));
+    const one = park(at(0.6));
+    const s = imageScene(fields, { ...base, image: fields.id, imageName: fields.name, likeness: 0.6, seed: base.seed + 1 });
+    const two = park(s);
+    expect(two).toHaveLength(one.length);
+    expect(one.filter((p, c) => p !== two[c]).length).toBeGreaterThan(50);
+    const found = pitches(s);
+    RECTS.forEach((_, k) => expect(found.some((p) => inRect(s, p.sx, p.sy) === k), `rectangle ${k}`).toBe(true));
   });
 });
 

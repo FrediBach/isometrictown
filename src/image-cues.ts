@@ -10,9 +10,13 @@ import { DARKEST, type Target } from './image-read';
 import { blur, LABELS, lightnessAt, material, siteMaterial, type SiteLook } from './image-tone';
 import type { ZonePin, Zones } from './image-zones';
 import { pointInRing, ringArea } from './geo';
-import { corners } from './shape';
+import { corners, type Rect } from './shape';
 
 type Cam = Pick<Camera, 'sx' | 'sy' | 'ground'>;
+/** A hash per decision at a map-fixed point. */
+type Vary = (x: number, y: number, salt: number) => number;
+/** A playing field the picture plainly shows: where it stands, how plainly, and the patch it shows, turned the way it lies. */
+export type Field = { x: number; y: number; look: number; patch: Rect };
 
 /**
  * The look a kind has in a picture: lighter than the ground round it (+1). A playing field, a court,
@@ -67,8 +71,13 @@ const DISC_AROUND = 1.8;
 const CLOSED_AT = 1.6;
 const CLOSED_WAYS = 16;
 const CLOSED_SHARE = 0.75;
-/** How much larger than the pitch the ground a field leans to park is, each way. */
-const FIELD_ROOM = 1.3;
+/** How much larger than the patch the ground a field leans to park is, each way, at least and at most, as the seed has it. */
+const FIELD_ROOM: readonly [number, number] = [1.15, 1.7];
+/** How far a field's ground may turn from the way the picture's patch lies, radians: about 11°, so the patch's own way still shows. */
+const FIELD_TURN = 0.2;
+/** How often each corner of a field's ground is cut off at a slant, as by a street running past, and how far along each side at most. */
+const FIELD_CUT = 0.35;
+const FIELD_CUT_MOST = 0.4;
 /** Ways a site is tried when the picture shows no clear direction. */
 const AXES = Array.from({ length: 8 }, (_, i) => ({ ux: Math.cos((i * Math.PI) / 8), uy: Math.sin((i * Math.PI) / 8) }));
 
@@ -95,7 +104,7 @@ export class SiteFit {
   private readonly zone: Float32Array;
   private readonly kinds = new Map<SiteLook, number>();
   private readonly found = new Map<string, Cue[]>();
-  private readonly plain = new Map<string, { x: number; y: number; look: number; ring: number[] }[]>();
+  private readonly plain = new Map<string, Field[]>();
   private readonly axed = new WeakSet<Cue>();
   private summed?: { tone: Float64Array; count: Float64Array };
   /** Sheet mm per ground metre, as an area's side. */
@@ -293,14 +302,14 @@ export class SiteFit {
 
   /**
    * Playing fields the picture plainly shows where it counts, `half` × `deep` m or somewhat
-   * larger: where each stands, how plainly, and the ground it takes with room round it, turned the
-   * way the patch lies. Zoning leans this ground to park (`fieldHints()`), and other sites keep off it.
+   * larger: where each stands, how plainly, and the patch it shows, turned the way it lies. Zoning
+   * leans the ground round it to park (`fieldGround()`, `fieldHints()`), and other sites keep off it.
    */
-  fields([half, deep]: readonly [number, number]): { x: number; y: number; look: number; ring: number[] }[] {
+  fields([half, deep]: readonly [number, number]): Field[] {
     const key = `fields:${half}:${deep}`;
     const known = this.plain.get(key);
     if (known) return known;
-    const out: { x: number; y: number; look: number; ring: number[] }[] = [];
+    const out: Field[] = [];
     this.plain.set(key, out);
     for (const c of this.cues('football', [half, deep])) {
       if (!this.weight(c.x, c.y)) continue;
@@ -311,8 +320,7 @@ export class SiteFit {
         if (m.look > look) [look, axis] = [m.look, a];
       }
       if (look < PLAIN || !this.closed(c, Math.hypot(half, deep))) continue;
-      const grow = FIELD_ROOM * c.size;
-      out.push({ x: c.x, y: c.y, look, ring: corners({ cx: c.x, cy: c.y, ux: axis.ux, uy: axis.uy, L: half * 2 * grow, w: deep * 2 * grow }) });
+      out.push({ x: c.x, y: c.y, look, patch: { cx: c.x, cy: c.y, ux: axis.ux, uy: axis.uy, L: half * 2 * c.size, w: deep * 2 * c.size } });
     }
     return out;
   }
@@ -428,16 +436,56 @@ export class SiteFit {
 }
 
 /**
- * Playing fields the picture plainly shows, `half` × `deep` m (half a pitch's length and breadth)
- * or somewhat larger, as soft zone pins that lean their ground to park as far as Likeness lets the
- * picture count. The street plan then leaves them open, as real towns lay out their grounds before
- * the streets round them, and the town's own pitches find them (§3.7 of docs/plans/image-auto-placement.md).
+ * The ground a playing field the picture shows takes, room and all, as a ring: its own size,
+ * proportions and slight turn for each seed, off its middle within the room and with a corner or
+ * two cut off at a slant, as real grounds lie between their streets. The patch always fits inside.
  */
-export function fieldHints(target: Target, cam: Cam, scale: number, tilt: number, likeness: (x: number, y: number) => number, size: readonly [number, number]): ZonePin[] {
+export function fieldGround({ patch: p }: Field, vary: Vary): number[] {
+  const k = (salt: number, i = 0) => vary(p.cx + i, p.cy, salt);
+  const t = FIELD_TURN * (2 * k(14796) - 1);
+  const cos = Math.cos(t), sin = Math.sin(t);
+  // How long and broad the patch lies across the turned ground, which the room must hold.
+  const needL = cos * p.L + Math.abs(sin) * p.w, needW = Math.abs(sin) * p.L + cos * p.w;
+  const room = (salt: number) => FIELD_ROOM[0] + (FIELD_ROOM[1] - FIELD_ROOM[0]) * k(salt);
+  const L = Math.max(needL * 1.05, p.L * room(14797)), w = Math.max(needW * 1.05, p.w * room(14798));
+  // Off its middle by at most most of the room, so the patch keeps clear of the edge.
+  const du = 0.4 * (L - needL) * (2 * k(14799) - 1), dv = 0.4 * (w - needW) * (2 * k(14229) - 1);
+  const ux = p.ux * cos - p.uy * sin, uy = p.ux * sin + p.uy * cos;
+  // The patch's corners on the ground's own axes, u along it and v across.
+  const inside: [number, number][] = [];
+  for (const a of [-1, 1]) for (const b of [-1, 1])
+    inside.push([-du + (a * p.L * cos + b * p.w * sin) / 2, -dv + (-a * p.L * sin + b * p.w * cos) / 2]);
+  const ring: number[] = [];
+  const add = (u: number, v: number) => ring.push(p.cx + ux * (u + du) - uy * (v + dv), p.cy + uy * (u + du) + ux * (v + dv));
+  // Counter-clockwise from (-L/2, -w/2), as `corners()` goes.
+  [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([su, sv], i) => {
+    let a = 0, b = 0;
+    if (k(14230, i) < FIELD_CUT) {
+      const fa = FIELD_CUT_MOST * (0.3 + 0.7 * k(14231, i)), fb = FIELD_CUT_MOST * (0.3 + 0.7 * k(14232, i));
+      // As far as the patch lets the cut reach, short of its corner.
+      const s = Math.min(1, ...inside.map(([u, v]) => 0.85 * ((L / 2 - su * u) / (fa * L) + (w / 2 - sv * v) / (fb * w))));
+      if (s > 0.3) [a, b] = [s * fa * L, s * fb * w];
+    }
+    const alongU: [number, number] = [su * (L / 2 - a), (sv * w) / 2], alongV: [number, number] = [(su * L) / 2, sv * (w / 2 - b)];
+    if (!a) add(...alongU);
+    else for (const [u, v] of su * sv > 0 ? [alongV, alongU] : [alongU, alongV]) add(u, v);
+  });
+  return ring;
+}
+
+/**
+ * Playing fields the picture plainly shows, `half` × `deep` m (half a pitch's length and breadth)
+ * or somewhat larger, as soft zone pins that lean their ground (`fieldGround()`) to park as far as
+ * Likeness lets the picture count. The street plan then leaves them open, as real towns lay out
+ * their grounds before the streets round them, and the town's own pitches find them (§3.7 of
+ * docs/plans/image-auto-placement.md).
+ */
+export function fieldHints(target: Target, cam: Cam, scale: number, tilt: number, likeness: (x: number, y: number) => number, size: readonly [number, number], vary: Vary): ZonePin[] {
   const fit = new SiteFit(target, cam, undefined, scale, tilt, likeness);
-  return fit.fields(size).map(({ x, y, ring, look }) => {
+  return fit.fields(size).map((f) => {
+    const ring = fieldGround(f, vary);
     const sr = Math.sqrt(Math.abs(ringArea(ring))) * fit.mm / 2;
-    return { sx: cam.sx(x, y), sy: cam.sy(x, y, 0), sr, sf: sr, x, y, label: 'park', pull: FIELD_PULL * fit.weight(x, y) * look, ring };
+    return { sx: cam.sx(f.x, f.y), sy: cam.sy(f.x, f.y, 0), sr, sf: sr, x: f.x, y: f.y, label: 'park', pull: FIELD_PULL * fit.weight(f.x, f.y) * f.look, ring };
   });
 }
 

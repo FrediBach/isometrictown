@@ -45,7 +45,7 @@ All drawing code lives flat in `src/`. Modules are grouped here by role; names i
 | Module | Role |
 | --- | --- |
 | `tiles.ts` | OpenFreeMap z14 vector tiles → a `Town` in local metres; road widths, POI sets |
-| `image.ts` | Image mode: a `Town` laid out from a picture and the fictional place it stands in (`drawnAs()`). Changing the seed, style, street fabric, contours or roundabouts reuses the cached zones and rebuilds the streets and lots. |
+| `image.ts` | Image mode: a `Town` laid out from a picture and the fictional place it stands in (`drawnAs()`). Changing the seed, style, street fabric, contours or roundabouts reuses the cached zones and rebuilds the streets and lots; only where the picture shows playing fields, whose ground is the seed's own, does a new seed zone the ground again. |
 | `image-tint.ts` | Blends mask colours into a copy of the source pixels. The worker reads that picture for layout and returns a PNG for the image well and overlay. |
 | `image-fit.ts`, `image-read.ts`, `image-tone.ts` | Where the image lies on the sheet; the picture read into a target (OKLab, tone, edges, orientation, thin lines); the materials, pen mixing and the likeness score |
 | `image-adjacency.ts`, `image-adjacency-data.ts` | Neighbour costs for zoning learnt from which zones border which in real towns. The data file is written by the adjacency lab (`npm run adjacency -- --write`). |

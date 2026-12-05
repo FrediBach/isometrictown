@@ -281,6 +281,8 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   const hints = pins.filter((p) => p.pull !== undefined);
   const hinted = new Int8Array(count).fill(-1);
   const hint = new Float32Array(count);
+  // Which hint leans each superpixel, by its place among the hints.
+  const hintOf = new Int16Array(count).fill(-1);
   if (hints.length) {
     // Hints only lean; the pins below are held.
     pins = pins.filter((p) => p.pull === undefined);
@@ -291,11 +293,13 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
     }
     for (let s = 0; s < count; s++) {
       const x = mx[s] / area[s], y = my[s] / area[s];
-      for (const p of hints)
+      hints.forEach((p, h) => {
         if (p.ring && p.pull! > hint[s] && pointInRing(x, y, p.ring)) {
           hint[s] = p.pull!;
           hinted[s] = L(p.label);
+          hintOf[s] = h;
         }
+      });
     }
   }
   if (pins.length) {
@@ -711,7 +715,71 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
     out.level[c] = lv[sp[c]];
     out.warmth[c] = wm[sp[c]];
   }
+  if (hints.length) ringHints(out, hints, hintOf, (s) => pinned[s] >= 0);
   return out;
+}
+
+/**
+ * Ground a hint won takes the shape of its ring, cell by cell, not the outline of the superpixels
+ * it leaned: a playing field's ground is laid out round the pitch (`fieldGround()`, the seed's own),
+ * whatever the picture's patch looks like. Where most of a ring came out as its hint's label,
+ * every cell in it takes that label, but for water and pinned ground, and the cells of the
+ * superpixels it leaned that lie beyond it take the ground round them.
+ */
+function ringHints(z: Zones, hints: readonly ZonePin[], hintOf: Int16Array, held: (s: number) => boolean): void {
+  const { W, H, cell, x0, y0, label, level, warmth, sp } = z;
+  const WATER = LABELS.indexOf('water');
+  // 1: in a ring a hint won, 2: beyond it, to take the ground round it, 3: given that ground.
+  const state = new Uint8Array(W * H);
+  const won = hints.map((p) => {
+    const k = L(p.label);
+    const ring = p.ring;
+    if (!ring) return false;
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (let i = 0; i < ring.length; i += 2) {
+      bx0 = Math.min(bx0, ring[i]); bx1 = Math.max(bx1, ring[i]);
+      by0 = Math.min(by0, ring[i + 1]); by1 = Math.max(by1, ring[i + 1]);
+    }
+    const inside: number[] = [];
+    let ours = 0, lv = 0, wm = 0;
+    for (let j = Math.max(0, Math.floor((by0 - y0) / cell)); j <= Math.min(H - 1, Math.floor((by1 - y0) / cell)); j++)
+      for (let i = Math.max(0, Math.floor((bx0 - x0) / cell)); i <= Math.min(W - 1, Math.floor((bx1 - x0) / cell)); i++) {
+        const c = j * W + i;
+        if (!pointInRing(x0 + (i + 0.5) * cell, y0 + (j + 0.5) * cell, ring)) continue;
+        inside.push(c);
+        if (label[c] !== k) continue;
+        ours++;
+        lv += level[c];
+        wm += warmth[c];
+      }
+    if (!ours || ours < inside.length / 2) return false;
+    for (const c of inside)
+      if (!held(sp[c]) && label[c] !== WATER) {
+        if (label[c] !== k) [label[c], level[c], warmth[c]] = [k, lv / ours, wm / ours];
+        state[c] = 1;
+      }
+    return true;
+  });
+  const queue: number[] = [];
+  for (let c = 0; c < W * H; c++) {
+    const h = hintOf[sp[c]];
+    if (h >= 0 && won[h] && !state[c] && !held(sp[c]) && label[c] === L(hints[h].label)) state[c] = 2;
+  }
+  // The ground round them reaches in, nearest first; water doesn't, so no lake grows.
+  for (let c = 0; c < W * H; c++) {
+    if (state[c] || label[c] === WATER) continue;
+    const i = c % W;
+    if ((i > 0 && state[c - 1] === 2) || (i < W - 1 && state[c + 1] === 2) || (c >= W && state[c - W] === 2) || (c + W < W * H && state[c + W] === 2)) queue.push(c);
+  }
+  for (let q = 0; q < queue.length; q++) {
+    const c = queue[q], i = c % W;
+    for (const d of [i > 0 ? c - 1 : -1, i < W - 1 ? c + 1 : -1, c - W, c + W]) {
+      if (d < 0 || d >= W * H || state[d] !== 2) continue;
+      [label[d], level[d], warmth[d]] = [label[c], level[c], warmth[c]];
+      state[d] = 3;
+      queue.push(d);
+    }
+  }
 }
 
 /** Visit the cells of paved patches too large for a square or outside the built-up interior. */
