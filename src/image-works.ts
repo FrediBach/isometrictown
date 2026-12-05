@@ -1,15 +1,16 @@
 /**
  * Where image towns work outside their shops (§17 of docs/plans/image-auto-placement.md): farmsteads
- * out among the fields, and chimney stacks over the works. Pins put each up near where they point;
- * the town's own follow the land, the style and the picture, and Amenities sets how many.
+ * out among the fields, barns behind the houses of farm villages, and chimney stacks over the works.
+ * Pins put farms and chimneys up near where they point; the town's own follow the land, the style and
+ * the picture, and Amenities sets how many.
  */
 import { ringArea, toRing } from './geo';
 import { apart, leftOut } from './image-amenities';
-import { centre, inShape } from './image-check';
+import { centre, Footprints, inShape } from './image-check';
 import { MAX_BUILDINGS, type BuildContext } from './image-buildings';
 import { pinReach, pinsAt } from './image-pins';
 import { toneAt } from './image-read';
-import { choose, settlementNear } from './image-siting';
+import { choose, settlementAt, settlementNear } from './image-siting';
 import { labelAt } from './image-zones';
 import { LABELS } from './image-tone';
 import { corners } from './shape';
@@ -166,6 +167,79 @@ export function farmsteads(town: Town, c: WorksContext): string[] {
 }
 
 /**
+ * The share of village street sides whose houses are farmhouses with a barn behind, by style: the
+ * farmyards of the nucleated villages of central and eastern Europe, France and the Mediterranean,
+ * where farmers live in the village. Hand estimates until the amenity lab learns them.
+ */
+const VILLAGE_BARNS: Partial<Record<StyleId, number>> = { eastern: 0.45, central: 0.4, french: 0.3, mediterranean: 0.25, arid: 0.25, eastAsian: 0.25, tropical: 0.2, alpine: 0.1, british: 0.05, dutch: 0.05, nordic: 0.05 };
+/** A village barn: its length along the street at most and its depth, m, and how far behind the house it stands. */
+const VILLAGE_BARN: [length: [number, number], depth: [number, number], yard: number] = [[10, 20], [8, 11], 6];
+/** Homes in the village fabric that farmers lived in. */
+const FARMHOUSES = new Set(['terrace', 'house']);
+
+/**
+ * Barns in the yards of farm villages (§17.1 of docs/plans/image-auto-placement.md): behind the houses
+ * of villages, across the back of each yard, at the style's share of street sides (`VILLAGE_BARNS`),
+ * half that in small towns and none in larger ones, times Amenities. A street side decides for all its
+ * houses, so their barns make a range behind them, as in real street and green villages.
+ */
+export function villageBarns(town: Town, c: Pick<WorksContext, 'vary' | 'ground' | 'laid' | 'style' | 'homes' | 'amenity'>): void {
+  const share = VILLAGE_BARNS[c.style.id] ?? 0;
+  if (!share || !c.homes) return;
+  const [[l0, l1], [d0, d1], yard] = VILLAGE_BARN;
+  const pools = new Footprints();
+  for (const p of town.pools) pools.add(p[0].pts);
+  const n = town.buildings.length;
+  for (let i = 0; i < n && town.buildings.length < MAX_BUILDINGS; i++) {
+    const b = town.buildings[i], t = town.tagged[i];
+    if (!t || b.context || !t.building || !FARMHOUSES.has(t.building)) continue;
+    const pts = b.shape[0].pts;
+    const [cx, cy] = centre(pts);
+    const s = settlementAt(c.homes, cx, cy);
+    if (!s || s.rank > 2) continue;
+    // The street the house faces, the point on it nearest, and which side of it the house is.
+    const w = c.ground.frontage(cx, cy, 25);
+    if (!w || w.kind !== 'road') continue;
+    const near = nearestOn(w.pts, cx, cy);
+    if (!near) continue;
+    const [px, py, ux, uy] = near;
+    const side = (cx - px) * -uy + (cy - py) * ux >= 0 ? 1 : -1;
+    const odds = Math.min(1, share * (s.rank === 2 ? 0.5 : 1) * (c.amenity?.(cx, cy) ?? 1));
+    if (leftOut(c.vary(w.pts[0], w.pts[1], 14270 + (side > 0 ? 0 : 1)), odds)) continue;
+    const vx = -uy * side, vy = ux * side;
+    // How far back the house reaches from the street, and its frontage along it.
+    let back = 0, a0 = Infinity, a1 = -Infinity;
+    for (let k = 0; k < pts.length; k += 2) {
+      back = Math.max(back, (pts[k] - px) * vx + (pts[k + 1] - py) * vy);
+      const a = (pts[k] - px) * ux + (pts[k + 1] - py) * uy;
+      [a0, a1] = [Math.min(a0, a), Math.max(a1, a)];
+    }
+    const bl = Math.max(l0, Math.min(l1, a1 - a0)), bd = d0 + (d1 - d0) * c.vary(cx, cy, 14272);
+    const am = (a0 + a1) / 2 - bl / 2, from = back + yard;
+    const at = (a: number, d: number) => [px + ux * a + vx * d, py + uy * a + vy * d];
+    const ring = ccw([...at(am, from), ...at(am + bl, from), ...at(am + bl, from + bd), ...at(am, from + bd)]);
+    if (c.laid.touches(ring) || pools.touches(ring) || !c.ground.clear(ring)) continue;
+    const [mx, my] = centre(ring);
+    town.buildings.push({ shape: [{ pts: ring, seam: new Uint8Array(4) }], h: 6 + 2 * c.vary(mx, my, 14275), min: 0 });
+    town.tagged.push({ x: mx, y: my, building: 'farm_auxiliary', roof: 'gabled', from: 'image' });
+    c.laid.add(ring);
+  }
+}
+
+/** The point on a polyline nearest a point, with the unit direction of its segment there. */
+function nearestOn(p: number[], x: number, y: number): [number, number, number, number] | null {
+  let best: [number, number, number, number] | null = null, bd = Infinity;
+  for (let k = 2; k < p.length; k += 2) {
+    const ax = p[k - 2], ay = p[k - 1], dx = p[k] - ax, dy = p[k + 1] - ay, len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (len * len)));
+    const qx = ax + dx * t, qy = ay + dy * t, d = Math.hypot(qx - x, qy - y);
+    if (d < bd) [best, bd] = [[qx, qy, dx / len, dy / len], d];
+  }
+  return best;
+}
+
+/**
  * The share of large works halls with a chimney stack, by style: most in the old industrial
  * countries, few where industry came late or runs on electricity. Hand estimates.
  */
@@ -210,4 +284,19 @@ export function chimneyStacks(town: Town, c: Pick<WorksContext, 'pins' | 'set' |
     b.stack = area >= STACK_HALL && !leftOut(c.vary(x, y, 14250), Math.min(1, share * amount(x, y)));
   }
   return made;
+}
+
+/** Twice the signed area of a ring: positive counter-clockwise. */
+function signed(p: number[]): number {
+  let s = 0;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) s += p[j] * p[i + 1] - p[i] * p[j + 1];
+  return s;
+}
+/** A ring counter-clockwise, as outer rings are. */
+const ccw = (p: number[]) => (signed(p) > 0 ? p : reversed(p));
+/** A ring the other way round. */
+function reversed(p: number[]): number[] {
+  const out: number[] = [];
+  for (let i = p.length - 2; i >= 0; i -= 2) out.push(p[i], p[i + 1]);
+  return out;
 }

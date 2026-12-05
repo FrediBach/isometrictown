@@ -505,7 +505,8 @@ export function playgrounds(B: Build, paper: Paper, town: Town, M: Masks): Extra
 export function farmyards(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const solids: Solid[] = [];
   const fields = town.cover.filter((c) => c.cls === 'farmland' || c.cls === 'meadow');
-  const towns = town.landuse.filter((a) => a.cls === 'residential' || a.cls === 'industrial' || a.cls === 'commercial' || a.cls === 'retail');
+  // An image airfield's hangars are no farm's.
+  const towns = town.landuse.filter((a) => a.cls === 'residential' || a.cls === 'industrial' || a.cls === 'commercial' || a.cls === 'retail' || a.cls === 'airfield');
   if (!fields.length || !shows(B.cam, LOD.farmyard)) return { solids, draw: () => {} };
   for (const b of town.buildings) {
     if (b.min > 0 || b.info?.kind === 'worship' || b.info?.kind === 'civic') continue;

@@ -1,7 +1,7 @@
 import {
   AmphoraIcon, AnchorIcon, BusFrontIcon, CastleIcon, ChurchIcon, CircleDotIcon, CitrusIcon, CrossIcon, DropletIcon, DropletsIcon, EllipsisVerticalIcon, FactoryIcon, FlameIcon, Flower2Icon,
   FootprintsIcon, FuelIcon, GoalIcon, GrapeIcon, Grid2x2Icon, HospitalIcon, LandmarkIcon, RefreshCcwIcon,
-  MountainIcon, PickaxeIcon, RouteIcon, SchoolIcon, ShrubIcon, SproutIcon, SquareParkingIcon, StoreIcon, TentIcon, ToyBrickIcon, TractorIcon, TrainFrontIcon, TreePineIcon, TreesIcon,
+  MountainIcon, PickaxeIcon, PlaneIcon, RouteIcon, SchoolIcon, ShipIcon, ShrubIcon, SproutIcon, SquareParkingIcon, StoreIcon, TentIcon, ToyBrickIcon, TractorIcon, TrainFrontIcon, TreePineIcon, TreesIcon,
   UmbrellaIcon, VolleyballIcon, WavesIcon, WavesLadderIcon, WheatIcon,
 } from 'lucide-react';
 import type { PinKindId } from '../image-pins';
@@ -36,6 +36,8 @@ export const PIN_ICONS: Record<PinKindId, typeof ChurchIcon> = {
   campsite: TentIcon,
   station: TrainFrontIcon,
   harbour: AnchorIcon,
+  airfield: PlaneIcon,
+  ferry: ShipIcon,
   chimney: FactoryIcon,
   quarry: PickaxeIcon,
   farm: TractorIcon,

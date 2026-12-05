@@ -12,7 +12,8 @@ import { villageRailway } from './image-rail';
 import { ROCK_RATE, rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
 import { Shores } from './image-harbours';
-import { chimneyStacks, farmsteads } from './image-works';
+import { Airfields } from './image-airfields';
+import { chimneyStacks, farmsteads, villageBarns } from './image-works';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
 import { amenitiesOf, leftOut, parkingSites, reserveSites, SITE_SIZE, type Anchor } from './image-amenities';
@@ -295,7 +296,9 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
   for (const w of [...st.paths, ...fields.tracks, ...allots.tracks]) occ.way({ ...w, width: 1.5 }, 0.5);
   const streams = streamShapes(town.streams);
   for (const s of [...town.water, ...streams, ...parks, ...town.wood, ...town.plazas, ...islands]) occ.fill(s.map((r) => r.pts));
-  const landings = ferryLandings(town, cam, occ, vary);
+  const pinsMade = [...st.pinsMade];
+  const ferryPins = pinsAt(pins, 'layout').filter((p) => p.kind === 'ferry');
+  const landings = ferryLandings(town, cam, occ, vary, ferryPins.length ? { pins: ferryPins, reach: pinReach(set.scale), made: pinsMade } : undefined);
   town.ways.push(...landings);
   const mmPerMetre = 1000 / set.scale;
   note('Cutting blocks into lots');
@@ -307,7 +310,6 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
   // Only draw up those footprints if the station search has a usable street frontage.
   const context = (): BuildContext => ({ cam, target, z: zones, set, style, box, vary, occ: occ.clone(), ground: new Ground(town), laid: new Footprints(),
     plazas: town.plazas.slice(0, squares), parks, paths, ways: st.ways, cores: st.cores, mmPerMetre, pins, homes });
-  const pinsMade = [...st.pinsMade];
   const housing = () => buildingsOf(blocks, context()).buildings;
   // A station pin takes the village line's one station; where none has room, the town lays its own.
   let station = false;
@@ -341,6 +343,13 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
     const t = toneAt(target, cam.sx(x, y), cam.sy(x, y, 0));
     return t === null ? 0 : fit.weight(x, y) * (0.5 - t);
   });
+  // Airfields next, on the open ground they need: pinned, then the town's own, on paler ground.
+  const airfields = new Airfields(town, cam, s.zones, target);
+  const fields = pinsAt(pins, 'site').filter((p) => p.kind === 'airfield' && airfields.pinned(p.x, p.y, pinReach(set.scale), occ, s.vary, style.id, p.id)).map((p) => p.id);
+  airfields.own(s.homes, style.id, amenity, occ, s.vary, (x, y) => {
+    const t = toneAt(target, cam.sx(x, y), cam.sy(x, y, 0));
+    return t === null ? 0 : fit.weight(x, y) * (t - 0.5);
+  });
   const carParks = parkingSites(town, s.zones, occ, s.vary, pins?.length ? { pins, reach: pinReach(set.scale), cam } : undefined, amenity);
   const context: BuildContext = {
     cam, target, z: s.zones, set, style, box, vary: s.vary, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
@@ -363,7 +372,7 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   for (const t of town.tagged) if (t.building && t.building !== 'civic' && WANT[t.building]) anchors.push({ x: t.x, y: t.y, want: WANT[t.building] * more });
   parkingSites(town, s.zones, occ, s.vary, { pins: [], reach: pinReach(set.scale), cam }, amenity, { list: anchors, avoid });
   context.ground = new Ground(town);
-  return { town, streets: s.graph, blocks, context, pinsMade: [...s.pinsMade, ...harbours, ...carParks, ...monuments] };
+  return { town, streets: s.graph, blocks, context, pinsMade: [...s.pinsMade, ...harbours, ...fields, ...carParks, ...monuments] };
 }
 
 /**
@@ -409,6 +418,7 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   for (const a of town.landuse) if (a.cls === 'railway') ctx.laid.add(a.shape[0].pts);
   town.pools = built.pools;
   town.landuse.push(...built.landuse);
+  villageBarns(town, ctx);
   const works = [...farmsteads(town, ctx), ...chimneyStacks(town, ctx)];
   // Trees round churchyards and cemeteries, pinned or the town's own, before the sites set aside for them count as built on.
   const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved || a.sitePin)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);

@@ -157,7 +157,7 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
 }
 
 /** Land uses that make ground part of the town rather than open country. */
-const TOWN_LAND = new Set(['residential', 'industrial', 'commercial', 'retail', 'railway', 'school', 'university', 'college', 'hospital', 'military', 'garages', 'cemetery', 'pitch', 'track', 'stadium', 'playground', 'quarry']);
+const TOWN_LAND = new Set(['residential', 'industrial', 'commercial', 'retail', 'railway', 'school', 'university', 'college', 'hospital', 'military', 'garages', 'cemetery', 'pitch', 'track', 'stadium', 'playground', 'quarry', 'airfield']);
 /** How far round a building the ground still counts as town, in metres. */
 const TOWN_REACH = 30;
 

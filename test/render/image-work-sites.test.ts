@@ -167,8 +167,8 @@ describe('factory chimneys', () => {
 
 describe('the town’s places of work and transport in the pin panel', () => {
   test('each is listed, and Pin it keeps it where it stands', () => {
-    for (const [pic, scale, kinds] of [[gradient, 8000, ['station', 'farm']], [gradient, 2500, ['harbour']]] as const) {
-      const base = settings(pic, { scale });
+    for (const [pic, scale, kinds, style] of [[gradient, 8000, ['station', 'farm'], 'central'], [gradient, 2500, ['harbour'], 'central'], [disc, 8000, ['airfield'], 'american']] as const) {
+      const base = settings(pic, { scale, style });
       const plain = imageScene(pic, base);
       const pins = kinds.map((k) => {
         const site = plain.sites!.find((s) => s.kind === k)!;
@@ -183,3 +183,102 @@ describe('the town’s places of work and transport in the pin panel', () => {
     }
   });
 });
+
+describe('airfields', () => {
+  // The disc at 1:8000 is a village in wide meadow, with room for a runway.
+  const base = settings(disc, { scale: 8000 });
+
+  test('an airfield pin lays out a runway, an apron with hangars and a road from the nearest street, on ground of its own', () => {
+    const p = pin('airfield', 0.15, 0.3);
+    const s = imageScene(disc, { ...base, imageAmenities: 0, imagePins: [p] });
+    expect(s.pins).toEqual({ [p.id]: true });
+    const town = s.town;
+    expect(town.runways.map((w) => w.cls).sort()).toEqual(['runway', 'taxiway']);
+    expect(town.aprons).toHaveLength(1);
+    expect(town.airports).toHaveLength(1);
+    const ground = town.landuse.find((a) => a.cls === 'airfield')!;
+    expect(ground.sitePin).toBe(p.id);
+    // The runway and apron lie on the airfield's ground, with its hangars behind the apron.
+    const runway = town.runways.find((w) => w.cls === 'runway')!;
+    expect(containsSite(ground.shape, town.aprons[0][0].pts)).toBe(true);
+    expect(pointIn(ground.shape[0].pts, runway.pts[0], runway.pts[1]) && pointIn(ground.shape[0].pts, runway.pts[2], runway.pts[3])).toBe(true);
+    const [field] = town.airports;
+    const hangars = town.tagged.filter((t) => t.building === 'industrial' && Math.hypot(t.x - field.x, t.y - field.y) < 60);
+    expect(hangars.length).toBeGreaterThanOrEqual(2);
+    expect(town.ways.filter((w) => w.kind === 'road' && w.pts.length && pointIn(ground.shape[0].pts, w.pts[0], w.pts[1])).length).toBe(1);
+    expect(town.ways.some((w) => w.kind === 'road' && w.cls !== 'service' && crosses(w.pts, ground.shape[0].pts))).toBe(false);
+    expect(plausibility(town)).toEqual([]);
+  });
+
+  test('the town builds its own where it serves enough homes for the style, and none at Amenities 0', () => {
+    expect(imageScene(disc, { ...base, style: 'american' }).town.airports).toHaveLength(1);
+    expect(imageScene(disc, { ...base, style: 'american', imageAmenities: 0 }).town.airports).toHaveLength(0);
+    expect(imageScene(disc, { ...base, style: 'eastAsian' }).town.airports).toHaveLength(0);
+  });
+});
+
+describe('ferries', () => {
+  // A pinned lake about 280 m across in the gradient's town.
+  const lake = pin('water', 0.6, 0.5, { r: 0.2, id: 'lake' });
+
+  test('a ferry pin, on the water or a bank, gets a crossing through it between piers reached from streets', () => {
+    for (const [x, y] of [[0.6, 0.5], [0.6, 0.31]]) {
+      const p = pin('ferry', x, y, { id: 'f1' });
+      const s = imageScene(gradient, settings(gradient, { imagePins: [lake, p] }));
+      expect(s.pins).toEqual({ lake: true, f1: true });
+      expect(s.town.ferries).toHaveLength(1);
+      const [ax, ay, bx, by] = s.town.ferries[0];
+      const [gx, gy] = ground(s, p, gradient);
+      expect(toSegment(gx, gy, ax, ay, bx, by)).toBeLessThan(120);
+      expect(s.town.ways.filter((w) => w.sub === 'pier' && !w.berths)).toHaveLength(2);
+    }
+  });
+
+  test('a ferry pin far from water says it has no room', () => {
+    const p = pin('ferry', 0.15, 0.2, { id: 'f1' });
+    expect(imageScene(gradient, settings(gradient, { imagePins: [lake, p] })).pins).toEqual({ lake: true, f1: false });
+  });
+});
+
+describe('village barns', () => {
+  const village = (style: Settings['style'], more: Partial<Settings> = {}) => imageScene(disc, settings(disc, { style, ...more })).town;
+  const barns = (town: ReturnType<typeof village>) => town.tagged.filter((t) => t.building === 'farm_auxiliary');
+
+  test('farm villages have barns behind their houses, far more where farmers live in the village, none at Amenities 0', () => {
+    const central = village('central');
+    expect(barns(central).length).toBeGreaterThan(3 * Math.max(1, barns(village('british')).length));
+    expect(barns(village('central', { imageAmenities: 0 }))).toHaveLength(0);
+    // Each stands back from the street, behind the houses along it.
+    for (const b of barns(central)) {
+      const d = Math.min(...central.ways.filter((w) => w.kind === 'road').map((w) => distanceTo(w.pts, b.x, b.y)));
+      expect(d).toBeGreaterThan(12);
+    }
+    expect(plausibility(central)).toEqual([]);
+  });
+});
+
+function pointIn(ring: number[], x: number, y: number): boolean {
+  let inside = false;
+  for (let a = 0, b = ring.length - 2; a < ring.length; b = a, a += 2)
+    if ((ring[a + 1] > y) !== (ring[b + 1] > y) && x < ((ring[b] - ring[a]) * (y - ring[a + 1])) / (ring[b + 1] - ring[a + 1]) + ring[a]) inside = !inside;
+  return inside;
+}
+
+function toSegment(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(ax + dx * t - x, ay + dy * t - y);
+}
+
+function distanceTo(pts: number[], x: number, y: number): number {
+  let d = Infinity;
+  for (let k = 2; k < pts.length; k += 2) d = Math.min(d, toSegment(x, y, pts[k - 2], pts[k - 1], pts[k], pts[k + 1]));
+  return d;
+}
+
+/** Whether a polyline passes through a ring's inside. */
+function crosses(pts: number[], ring: number[]): boolean {
+  for (let k = 2; k < pts.length; k += 2)
+    for (let t = 0; t <= 1; t += 0.05) if (pointIn(ring, pts[k - 2] + (pts[k] - pts[k - 2]) * t, pts[k - 1] + (pts[k + 1] - pts[k - 1]) * t)) return true;
+  return false;
+}

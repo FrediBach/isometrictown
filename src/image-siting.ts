@@ -444,6 +444,8 @@ export function sitesOf(town: Town): Partial<Record<PinKindId, [number, number][
     else if (a.cls === 'pitch' && !pitches.some(([px, py]) => Math.hypot(px - x, py - y) < 30)) add('football', x, y);
   }
   for (const m of town.squareMonuments ?? []) add(m.kind, m.x, m.y);
+  for (const a of town.airports) add('airfield', a.x, a.y);
+  for (const f of town.ferries) add('ferry', f[0], f[1]);
   if (town.controls) {
     const s = town.controls.signals;
     for (let k = 0; k < s.length; k += 2) add('signals', s[k], s[k + 1]);

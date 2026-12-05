@@ -25,7 +25,8 @@ test('tuning changes the buildings along a street even when the plan has no bloc
   const tuned = imageBuild(layout, target, set, cam, undefined, true);
 
   expect(plain.town.buildings.length).toBeGreaterThan(10);
-  expect(tuned.prediction!.lots).toHaveLength(plain.town.buildings.length);
+  // Barns behind village houses are put up after the lots, as farms are, so tuning has no lot for them.
+  expect(tuned.prediction!.lots).toHaveLength(plain.town.tagged.filter((t) => t.building !== 'farm_auxiliary').length);
   expect(tuned.prediction!.lots.some((l) => l.level > 0)).toBe(true);
   expect(tuned.town.buildings).not.toEqual(plain.town.buildings);
   expect(tuned.town.ways).toEqual(plain.town.ways);

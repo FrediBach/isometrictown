@@ -64,6 +64,8 @@ const kinds = {
   tennis: { label: 'Tennis court', entry: 'pitches', stage: 'build', host: 'park', note: 'A marked tennis court with a net. Select a park pin first to put the court there.', hint: 'Try dry ground with room for a 26 × 14 m court between streets.' },
   basketball: { label: 'Basketball court', entry: 'pitches', stage: 'build', host: 'park', note: 'A marked basketball court with hoops. Select a park pin first to put the court there.', hint: 'Try dry ground with room for a 30 × 17 m court between streets.' },
   track: { label: 'Running track', entry: 'pitches', stage: 'build', host: 'park', note: 'An oval running track in a park or on a large open plot.', hint: 'Try a broad stretch of dry land with room for the 90 × 44 m track.' },
+  ferry: { label: 'Ferry', entry: 'ferries', stage: 'layout', note: 'A ferry across the water nearest the pin, between piers on facing banks, each reached from a street.', hint: 'Try a lake or river 120 to 900 m across, with streets coming down to both banks.' },
+  airfield: { label: 'Airfield', entry: 'airfields', stage: 'site', note: 'A runway on open farmland or meadow near the pin, with a taxiway to an apron of light aircraft, hangars behind it and a road from the nearest street. A short strip may be a gliding site.', hint: 'Try a broad stretch of open fields or meadow clear of the town, with a street within reach.' },
   station: { label: 'Railway station', entry: 'platforms', stage: 'layout', note: 'The village line’s station, with its building and covered platform, beside the street nearest the pin. It takes the place of the one the town would choose.', hint: 'Try a street in town with open land behind it for the line to run through.' },
   harbour: { label: 'Harbour', entry: 'moorings', stage: 'site', note: 'Jetties out into the water from the shore nearest the pin, reached from a street, with boats moored all along the water’s edge.', hint: 'Try a shore of a lake, river or sea that a street comes near.' },
   chimney: { label: 'Factory chimney', entry: 'stacks', stage: 'build', note: 'A tall banded chimney stack at the end of the nearest large works hall.', hint: 'Try a works district with large halls.' },
@@ -93,7 +95,7 @@ export const PIN_GROUPS: { caption: string; kinds: PinKindId[] }[] = [
   { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire', 'castle', 'fountain', 'statue', 'cemetery'] },
   { caption: 'Streets and shops', kinds: ['roundabout', 'signals', 'crossing', 'bus', 'fuel', 'parking', 'shop'] },
   { caption: 'Recreation', kinds: ['playground', 'football', 'tennis', 'basketball', 'track', 'pool', 'campsite'] },
-  { caption: 'Work and transport', kinds: ['station', 'harbour', 'chimney', 'quarry', 'farm'] },
+  { caption: 'Work and transport', kinds: ['station', 'harbour', 'ferry', 'airfield', 'chimney', 'quarry', 'farm'] },
   { caption: 'Ground', kinds: ['park', 'wood', 'water', 'sand', 'square', 'meadow', 'marsh', 'scrub', 'rock', 'field', 'orchard', 'vineyard', 'allotments'] },
 ];
 
@@ -123,7 +125,7 @@ export type TownSite = { kind: PinKindId; x: number; y: number };
  * The kinds of the town's own sites the pin panel lists, in its order: the facilities Amenities sets,
  * then the places of work and transport the land and style set, but not the street controls.
  */
-export const TOWN_SITE_KINDS: readonly PinKindId[] = ['townhall', 'worship', 'school', 'hospital', 'fire', 'cemetery', 'castle', 'fountain', 'statue', 'football', 'tennis', 'basketball', 'track', 'pool', 'playground', 'campsite', 'parking', 'fuel', 'bus', 'shop', 'harbour', 'station', 'chimney', 'quarry', 'farm'];
+export const TOWN_SITE_KINDS: readonly PinKindId[] = ['townhall', 'worship', 'school', 'hospital', 'fire', 'cemetery', 'castle', 'fountain', 'statue', 'football', 'tennis', 'basketball', 'track', 'pool', 'playground', 'campsite', 'parking', 'fuel', 'bus', 'shop', 'harbour', 'ferry', 'airfield', 'station', 'chimney', 'quarry', 'farm'];
 /** The smallest and largest circle a ground pin takes, as a share of the picture's shorter side. */
 export const PIN_RADIUS: [number, number] = [0.01, 0.3];
 /** A new ground pin's circle. */
