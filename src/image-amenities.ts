@@ -8,6 +8,7 @@ import { labelAt, type Zones } from './image-zones';
 import { BUILT, type Label, type SiteLook } from './image-tone';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
 import { choose, Coverage, edgeAt, settlementNear, type Settlement } from './image-siting';
+import { fitOf, PLAIN } from './image-cues';
 import { pathLength, walk } from './streets';
 import { bestRect, corners } from './shape';
 import { LOD } from './lod';
@@ -519,7 +520,10 @@ function cuesFor(ctx: AmenityContext, kind: SiteLook, [half, deep]: readonly [nu
     const w = fit.weight(c.x, c.y);
     if (!w || !shows(c.x, c.y) || settlementNear(h, c.x, c.y, CUE_REACH) !== s) continue;
     const { ux, uy } = fit.axisOf(c, [half, deep]) ?? { ux: undefined, uy: undefined };
-    const v = w * fit.fit(kind, corners({ cx: c.x, cy: c.y, ux: ux ?? 1, uy: uy ?? 0, L: half * 2, w: deep * 2 }));
+    // Only a patch that plainly shows the kind's look; a pale blob of any shape is no reason for a site.
+    const m = fit.measure(kind, corners({ cx: c.x, cy: c.y, ux: ux ?? 1, uy: uy ?? 0, L: half * 2, w: deep * 2 }));
+    if (m.look < PLAIN) continue;
+    const v = w * fitOf(m);
     const cand: Cand = [c.x, c.y, CUE_BASE + v, ux, uy];
     FROM_CUES.add(cand);
     all.push(cand);

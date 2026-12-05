@@ -40,8 +40,10 @@ const DOG_RATIO = 1.5;
 const DOG_SIZES = [1, DOG_RATIO, DOG_RATIO ** 2];
 const DOG_LEAST = 0.05;
 const CUES_MOST = 64;
-/** The least size on the sheet worth looking for, mm across: anything smaller is noise in the picture. */
-const CUE_LEAST_MM = 2;
+/** The least size on the sheet worth looking for, mm across: smaller patches are noise in the picture, and the sites themselves no longer show much. */
+const CUE_LEAST_MM = 6;
+/** The fewest coarse cells to the narrowest blur: coarser is cheaper, and a box blur still holds its shape at this. */
+const CUE_SIGMA_CELLS = 1.5;
 
 /**
  * A place the picture asks for a kind: a ground point, how strongly it stands out, how large the
@@ -53,10 +55,10 @@ export type Cue = { x: number; y: number; strength: number; size: number; ux?: n
 export type Measure = { gain: number; look: number; outline: number };
 
 /** A site's fit to the picture from its parts: its tone gain, and where it shows its look, that look and its outline. */
-const fitOf = ({ gain, look, outline }: Measure) => (look ? gain + look * (LOOK_GAIN + OUTLINE_GAIN * outline) : gain);
+export const fitOf = ({ gain, look, outline }: Measure) => (look ? gain + look * (LOOK_GAIN + OUTLINE_GAIN * outline) : gain);
 
 /** How plainly a cue must show its kind's look to count as one the picture plainly shows (`fieldHints()`, and sites beyond the budget). */
-const PLAIN = 0.5;
+export const PLAIN = 0.5;
 /** How strongly a playing field the picture plainly shows leans its ground to park before zoning, ΔE at full Likeness and look: a little more than a pin's soft edge. */
 const FIELD_PULL = 0.25;
 /** How far out a field must end all round, as a share of its half diagonal; in how many directions it is looked for; and in what share of them it must end. */
@@ -362,15 +364,15 @@ export class SiteFit {
     const r = Math.sqrt(half * deep) * this.mm;
     if (!sign || 2 * r < CUE_LEAST_MM) return out;
     const sigma = r / Math.SQRT2;
-    // Coarse cells, so each blur stays cheap: two or more cells to the smallest σ.
-    const f = Math.max(1, Math.floor(sigma / (2 * t.cell)));
+    // Coarse cells, so each blur stays cheap.
+    const f = Math.max(1, Math.floor(sigma / (CUE_SIGMA_CELLS * t.cell)));
     const W = Math.ceil(t.W / f), H = Math.ceil(t.H / f), n = W * H;
     const sum = new Float32Array(n), weight = new Float32Array(n);
     const { tone, count } = this.sums();
-    const at = (i: number, j: number) => Math.min(j, t.H) * (t.W + 1) + Math.min(i, t.W);
+    const corner = (i: number, j: number) => Math.min(j, t.H) * (t.W + 1) + Math.min(i, t.W);
     for (let j = 0; j < H; j++)
       for (let i = 0; i < W; i++) {
-        const a = at(i * f, j * f), b = at((i + 1) * f, j * f), c = at(i * f, (j + 1) * f), d = at((i + 1) * f, (j + 1) * f);
+        const a = corner(i * f, j * f), b = corner((i + 1) * f, j * f), c = corner(i * f, (j + 1) * f), d = corner((i + 1) * f, (j + 1) * f);
         sum[j * W + i] = tone[d] - tone[b] - tone[c] + tone[a];
         weight[j * W + i] = count[d] - count[b] - count[c] + count[a];
       }

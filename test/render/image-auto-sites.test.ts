@@ -166,6 +166,49 @@ describe("the town's own stops, stations and car parks", () => {
   });
 });
 
+describe("the picture's playing fields", () => {
+  const fields = PICTURES.fields();
+  const at = (likeness: number) => imageScene(fields, { ...base, image: fields.id, imageName: fields.name, likeness });
+  /** The pale rectangles the picture shows: middle and half size in the picture (0–1), and how far each is turned in its pixels. */
+  const RECTS = [[0.6, 0.3, 0.035, 0.022, 0], [0.8, 0.62, 0.035, 0.022, 0.5], [0.56, 0.72, 0.035, 0.022, -0.5]] as const;
+  /** The football pitches the town has, with their middles and the way their long sides run on the sheet. */
+  const pitches = (s: ReturnType<typeof imageScene>) => s.town.landuse.filter((a) => a.cls === 'pitch' && s.town.pois.some((p) => p.sub === 'football' && pointIn(a.shape[0].pts, p.x, p.y))).map((a) => {
+    const q = a.shape[0].pts;
+    // The long sides of the ground rectangle, as they show on the sheet.
+    const [lx, ly] = Math.hypot(q[2] - q[0], q[3] - q[1]) >= Math.hypot(q[6] - q[0], q[7] - q[1]) ? [q[2], q[3]] : [q[6], q[7]];
+    const [x, y] = centreOf(q);
+    return { sx: s.cam.sx(x, y), sy: s.cam.sy(x, y, 0), along: Math.atan2(s.cam.sy(lx, ly, 0) - s.cam.sy(q[0], q[1], 0), s.cam.sx(lx, ly) - s.cam.sx(q[0], q[1])) };
+  });
+  /** Which rectangle, if any, a sheet point lies in, by the picture's own pixels. */
+  const inRect = (s: ReturnType<typeof imageScene>, sx: number, sy: number) => {
+    const fit = fitImage(s.cam.rect, fields.w, fields.h, s.set.imageFit, s.set.imageFocus);
+    const [ax, ay] = toSheet(fit, 0, 0), [bx, by] = toSheet(fit, fields.w, fields.h);
+    const u = (sx - ax) / (bx - ax), v = (sy - ay) / (by - ay);
+    return RECTS.findIndex(([cu, cv, hu, hv, turn]) => {
+      const x = (u - cu) * fields.w, y = (v - cv) * fields.h, c = Math.cos(turn), sn = Math.sin(turn);
+      return Math.abs(x * c + y * sn) < hu * fields.w && Math.abs(-x * sn + y * c) < hv * fields.h;
+    });
+  };
+
+  test('at Likeness 0.6 each pale rectangle gets a pitch lying along it', () => {
+    const s = at(0.6);
+    const found = pitches(s);
+    RECTS.forEach(([, , , , turn], k) => {
+      const p = found.find((p) => inRect(s, p.sx, p.sy) === k);
+      expect(p, `rectangle ${k}`).toBeDefined();
+      // Within 25° of the rectangle's long sides, either way round.
+      const d = (((p!.along - turn) % Math.PI) + Math.PI) % Math.PI;
+      expect((Math.min(d, Math.PI - d) * 180) / Math.PI, `rectangle ${k}`).toBeLessThan(25);
+    });
+    expect(plausibility(s.town)).toEqual([]);
+  });
+
+  test("at Likeness 0 the picture doesn't place them", () => {
+    const s = at(0);
+    for (const p of pitches(s)) expect(inRect(s, p.sx, p.sy)).toBe(-1);
+  });
+});
+
 function centreOf(ring: number[]): [number, number] {
   let x = 0, y = 0;
   for (let k = 0; k < ring.length; k += 2) {
