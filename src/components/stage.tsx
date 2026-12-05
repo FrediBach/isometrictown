@@ -5,13 +5,16 @@ import { Segmented } from '@/components/ui/segmented';
 import { ToggleKey } from '@/components/ui/toggle-key';
 import { cn } from '@/lib/utils';
 import { metres, minutes, MONO_INK, num } from '../app/model';
+import { usePlanPointer, type PlanPointer } from '../app/plan-pointer';
 import { usePlotActivity } from '../app/plot-activity';
 import type { RenderResult, RenderStatus } from '../app/renderer';
 import type { Placed } from '../image-fit';
+import type { Plan } from '../image-plan';
 import { panelCount, panelOrigin, type Layout } from '../panels';
 import { DrawingProgress } from './drawing-progress';
 import { MaskEditor, type MaskEditing } from './mask-editor';
 import { PinLayer, type PinEditing } from './pin-layer';
+import { PlanLayer, PlanLegend } from './plan-layer';
 import { SiteLayer, type SiteMarkers } from './site-layer';
 import { PenDot } from './title-block';
 
@@ -32,8 +35,8 @@ type ToolbarProps = {
   onDownload: () => void;
   onAbout: () => void;
   onCatalogue: () => void;
-  /** In image mode: the image laid over the preview, and the preview blurred to show its tone. */
-  look?: { overlay: boolean; squint: boolean; onOverlay: (on: boolean) => void; onSquint: (on: boolean) => void };
+  /** In image mode: the image laid over the preview, the preview blurred to show its tone, and the plan the town was laid out on. */
+  look?: { overlay: boolean; squint: boolean; plan: boolean; onOverlay: (on: boolean) => void; onSquint: (on: boolean) => void; onPlan: (on: boolean) => void };
 };
 
 export function Toolbar({ zoom, onZoom, full, onFull, status, canDownload, sheets, onDownload, onAbout, onCatalogue, look }: ToolbarProps) {
@@ -70,6 +73,9 @@ export function Toolbar({ zoom, onZoom, full, onFull, status, canDownload, sheet
             </ToggleKey>
             <ToggleKey pressed={look.squint} onPressedChange={look.onSquint} className="w-auto" title="Blur the drawing, to see the light and dark it makes from a step away">
               Squint
+            </ToggleKey>
+            <ToggleKey pressed={look.plan} onPressedChange={look.onPlan} className="w-auto" title="Colour the drawing by the zones the town was laid out in, with its settlements, to see why it is built as it is">
+              Plan
             </ToggleKey>
           </>
         )}
@@ -123,15 +129,21 @@ type PreviewProps = {
   pinning?: PinEditing | null;
   /** In image mode, the town's own sites over the drawing, to see and pick. */
   sites?: SiteMarkers | null;
+  /** In image mode, the plan the town was laid out on, over the drawing, with the legend's key for the town's own sites. */
+  plan?: PlanShown | null;
 };
+
+/** The Plan view: the plan of the drawing on show, and whether the town's own sites show with it. */
+export type PlanShown = { plan: Plan; sites?: { shown: boolean; onShow: (on: boolean) => void } };
 
 /** How far Squint blurs, mm on the sheet: about what arm's length does to a pen line. */
 const SQUINT_MM = 1.5;
 
-export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPick, overlay, squint = false, masking, pinning, sites }: PreviewProps) {
+export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPick, overlay, squint = false, masking, pinning, sites, plan }: PreviewProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLDivElement>(null);
+  const pointer = usePlanPointer();
 
   const drawing = result?.svg;
   const several = panelCount(layout) > 1;
@@ -217,25 +229,27 @@ export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPic
         >
           {several && <Sheets layout={layout} sheet={sheet} />}
           <div ref={ink} className="relative size-full" style={squint ? { filter: `blur(calc(var(--mm) * ${SQUINT_MM}))` } : undefined} />
-          <ImageLayers overlay={overlay} sites={sites} pinning={pinning} masking={masking} sheet={sheet} />
+          <ImageLayers overlay={overlay} sites={sites} pinning={pinning} masking={masking} plan={plan?.plan} pointer={pointer} sheet={sheet} />
         </div>
       </div>
+      {plan && <PlanLegend plan={plan.plan} pointer={pointer} sites={plan.sites} />}
       <DrawingProgress status={status} />
     </div>
   );
 }
 
 /**
- * Image mode's layers over the drawing: the image itself, and one of the town's own sites, the pin
- * being edited, or the mask being edited, in that order of precedence.
+ * Image mode's layers over the drawing: the plan it was laid out on, the image itself, and one of
+ * the town's own sites, the pin being edited, or the mask being edited, in that order of precedence.
  */
-function ImageLayers({ overlay, sites, pinning, masking, sheet }: Pick<PreviewProps, 'overlay' | 'sites' | 'pinning' | 'masking'> & { sheet: [number, number] }) {
+function ImageLayers({ overlay, sites, pinning, masking, plan, pointer, sheet }: Pick<PreviewProps, 'overlay' | 'sites' | 'pinning' | 'masking'> & { plan?: Plan; pointer: PlanPointer; sheet: [number, number] }) {
   let editor = null;
   if (masking) editor = <MaskEditor {...masking} sheet={sheet} />;
   else if (pinning) editor = <PinLayer {...pinning} sheet={sheet} />;
   else if (sites) editor = <SiteLayer {...sites} sheet={sheet} />;
   return (
     <>
+      {plan && <PlanLayer plan={plan} pointer={pointer} sheet={sheet} />}
       {overlay && <ImageOverlay {...overlay} sheet={sheet} />}
       {editor}
     </>

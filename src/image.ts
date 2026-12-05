@@ -29,18 +29,19 @@ import { imageHeights } from './image-heights';
 import { tune, type Prediction, type Seen } from './image-tune';
 import { fitImage, toImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
-import { readImage, remapTarget, targetGrid, toneAt, type Target } from './image-read';
+import { DARKEST, readImage, remapTarget, targetGrid, toneAt, type Target } from './image-read';
 import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinKindId, type PinOutcomes, type PlacedPin, type TownSite } from './image-pins';
-import { amenityFactor, homesOf, townSites, type Homes } from './image-siting';
+import { amenityFactor, homesCell, homesOf, RANKS, townSites, type Homes } from './image-siting';
 import { cropOdds, fieldHints, SiteFit } from './image-cues';
 import { streets, tramRoute, type Graph } from './image-streets';
-import { chamferDistance, labelAt, zone, type Zones } from './image-zones';
-import { LABELS } from './image-tone';
+import { chamferDistance, colourCounts, labelAt, REFERENCE, zone, type Zones } from './image-zones';
+import { BUILT, LABELS, lightnessAt, materialColour } from './image-tone';
+import { NONE, type Plan } from './image-plan';
 import { reachHeight, streamShapes } from './render';
 import { hash } from './rng';
 import { corners } from './shape';
 import { LOD, shows, type Rule } from './lod';
-import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { DEFAULT_SETTINGS, LINEWORK, type Settings } from './settings';
 import { IMAGE_STYLE, STYLES, type Region, type Style, type StyleId } from './styles';
 import { empty, type Shape, type Town, type Way } from './tiles';
 
@@ -475,6 +476,69 @@ const ORCHARD_RING = 300;
 
 /** How far a park path's end may be from a street for a crossing at its gate, m. */
 const GATE_REACH = 12;
+
+/** Side of a cell of the Plan view, mm, coarsened on a large wall to keep it under `PLAN_MOST` cells. */
+const PLAN_CELL = 1;
+const PLAN_MOST = 1_500_000;
+
+/**
+ * The Plan view of a scene (`image-plan.ts`): over the drawing area, the zone under each cell, how
+ * light the picture asks it to be and how light that zone draws there, and the settlement it lies
+ * in. Each zone's lightness is its material through the pens zoning compares it with (the default
+ * pens when colour counts, black when only tone does), on the scale the picture's tone uses.
+ */
+export function planOf(scene: Pick<Scene, 'zones' | 'target' | 'cam' | 'set' | 'homes'>): Plan {
+  const { zones: z, target: t, cam, set, homes } = scene;
+  const [rx0, ry0, rx1, ry1] = cam.rect;
+  const cell = Math.max(PLAN_CELL, Math.sqrt(((rx1 - rx0) * (ry1 - ry0)) / PLAN_MOST));
+  const W = Math.max(1, Math.ceil((rx1 - rx0) / cell)), H = Math.max(1, Math.ceil((ry1 - ry0) / cell));
+  const n = W * H;
+  const label = new Uint8Array(n).fill(NONE), level = new Uint8Array(n), warmth = new Uint8Array(n);
+  const tone = new Uint8Array(n).fill(NONE), ink = new Uint8Array(n).fill(NONE);
+  const settlement = new Int32Array(n).fill(-1);
+  const count = LABELS.map(() => 0);
+  let total = 0;
+  const seen = colourCounts(set) ? { ...set, pens: DEFAULT_SETTINGS.pens, customBackground: false } : { ...set, ...REFERENCE };
+  const dark = lightnessAt('#ffffff', seen.pens[LINEWORK], DARKEST);
+  const inks = new Map<number, number>();
+  const inkOf = (l: number, v: number, w: number) => {
+    const key = (l * 21 + Math.round(v * 20)) * 21 + Math.round(w * 20);
+    let k = inks.get(key);
+    if (k === undefined) {
+      k = Math.round(Math.max(0, Math.min(1, (materialColour(LABELS[l], v, w, seen)[0] - dark) / (1 - dark))) * 254);
+      inks.set(key, k);
+    }
+    return k;
+  };
+  const built = LABELS.map((l) => BUILT.has(l));
+  const several = cam.panels.length > 1;
+  for (let j = 0; j < H; j++) {
+    const sy = ry0 + (j + 0.5) * cell;
+    const tj = Math.max(0, Math.min(t.H - 1, Math.floor((sy - t.y0) / t.cell)));
+    for (let i = 0; i < W; i++) {
+      const sx = rx0 + (i + 0.5) * cell;
+      if (several && !cam.panels.some(([l, top, r, b]) => sx >= l && sx <= r && sy >= top && sy <= b)) continue;
+      const [x, y] = cam.ground(sx, sy);
+      const zi = Math.floor((x - z.x0) / z.cell), zj = Math.floor((y - z.y0) / z.cell);
+      if (zi < 0 || zj < 0 || zi >= z.W || zj >= z.H) continue;
+      const c = j * W + i, k = zj * z.W + zi, l = z.label[k];
+      label[c] = l;
+      level[c] = Math.round(z.level[k] * 255);
+      warmth[c] = built[l] ? Math.round(z.warmth[k] * 255) : 0;
+      ink[c] = inkOf(l, z.level[k], built[l] ? z.warmth[k] : 1);
+      const tc = tj * t.W + Math.max(0, Math.min(t.W - 1, Math.floor((sx - t.x0) / t.cell)));
+      if (t.weight[tc] > 0) tone[c] = Math.round(Math.max(0, Math.min(1, t.tone[tc])) * 254);
+      const h = homes ? homesCell(homes, x, y) : -1;
+      if (h >= 0) settlement[c] = homes!.settlement[h];
+      count[l]++;
+      total++;
+    }
+  }
+  const settlements = (homes?.settlements ?? []).map((s) => ({
+    rank: RANKS[s.rank], level: s.rank, homes: Math.round(s.homes), jobs: Math.round(s.jobs), open: s.open, x: cam.sx(s.core[0], s.core[1]), y: cam.sy(s.core[0], s.core[1], 0),
+  }));
+  return { x0: rx0, y0: ry0, cell, W, H, labels: [...LABELS], label, level, warmth, tone, ink, settlement, settlements, shares: count.map((v) => (total ? v / total : 0)) };
+}
 
 /** A town laid out and built in one go, untuned unless asked: for calibration and tests. */
 export function imageTown(zones: Zones, target: Target, set: Settings, cam: Camera, frame: Frame, box: [number, number, number, number], style: Style, note: (text: string) => void = () => {}, tuned = false): { town: Town; streets: Graph; blocks: Block[] } {

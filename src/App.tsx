@@ -69,6 +69,8 @@ export function App() {
   // Image mode's views of the preview: the image laid over it, and the drawing blurred to its tone.
   const [overlay, setOverlay] = useState(false);
   const [squint, setSquint] = useState(false);
+  // And the plan the town was laid out on, coloured over the drawing.
+  const [planned, setPlanned] = useState(false);
   // The image-mode mask being edited over the preview.
   const [maskId, setMaskId] = useState<string | null>(null);
   // The image-mode pin being edited, in the panel and over the preview.
@@ -333,6 +335,7 @@ export function App() {
       selectPin(pin.id);
     },
   } : undefined;
+  const planShown = image && planned && result?.plan ? { plan: result.plan, sites: townSites && { shown: showSites, onShow: setShowSites } } : null;
   const siteMarkers = townSites && showSites && pic ? { sites: townSites.sites, selected: townSites.selected, placed: fitImage(rect, pic.w, pic.h, set.imageFit, set.imageFocus), picture: pic, onSelect: selectSite } : null;
 
   return (
@@ -365,9 +368,9 @@ export function App() {
           onDownload={() => void download()}
           onAbout={() => setAboutOpen(true)}
           onCatalogue={openCatalogue}
-          look={image ? { overlay, squint, onOverlay: setOverlay, onSquint: setSquint } : undefined}
+          look={image ? { overlay, squint, plan: planned, onOverlay: setOverlay, onSquint: setSquint, onPlan: setPlanned } : undefined}
         />
-        <Preview result={result} sheet={result?.sheet ?? layout(set).wall} layout={result?.layout ?? layout(set)} zoom={zoom} pens={set.pens} mono={set.mono} status={status} onPick={reroll} overlay={imageOverlay} squint={image && squint} masking={masking} pinning={pinning} sites={siteMarkers} />
+        <Preview result={result} sheet={result?.sheet ?? layout(set).wall} layout={result?.layout ?? layout(set)} zoom={zoom} pens={set.pens} mono={set.mono} status={status} onPick={reroll} overlay={imageOverlay} squint={image && squint} masking={masking} pinning={pinning} sites={siteMarkers} plan={planShown} />
         {!full && <Stats result={result} look={scoreLook(set)} onPlot={openPlot} />}
       </main>
 

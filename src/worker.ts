@@ -8,7 +8,8 @@ import type { Settings } from './settings';
 import type { StageProgress } from './app/stages';
 import { loadTags } from './osm';
 import { pictureBlob } from './app/image-store';
-import { imageScene, type Picture } from './image';
+import { imageScene, planOf, type Picture } from './image';
+import type { Plan } from './image-plan';
 import type { PinOutcomes, TownSite } from './image-pins';
 import { remapTarget, TARGET_CELL, type Target } from './image-read';
 import { coverage, likeness, type Likeness } from './image-tone';
@@ -35,7 +36,7 @@ export type Reply =
   | ({ id: number; kind: 'strokes' } & Strokes)
   | { id: number; kind: 'scored'; likeness: Likeness | null }
   | ({ id: number; kind: 'progress' } & StageProgress)
-  | { id: number; kind: 'done'; svg: string; stats: PlotStats; counts: Counts; census: Census; features: Features; region: Region; ms: number; likeness?: Likeness; tintedPreview?: Blob; pins?: PinOutcomes; sites?: TownSite[] }
+  | { id: number; kind: 'done'; svg: string; stats: PlotStats; counts: Counts; census: Census; features: Features; region: Region; ms: number; likeness?: Likeness; tintedPreview?: Blob; pins?: PinOutcomes; sites?: TownSite[]; plan?: Plan }
   | { id: number; kind: 'error'; text: string; tooBig: boolean; missing?: string };
 
 /** How long to wait for OSM tags once the map tiles are in. */
@@ -103,7 +104,7 @@ function strokes(names: string[]): Strokes {
   return { d: pathData(lines), focus };
 }
 
-const post = (r: Reply) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(r);
+const post = (r: Reply, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(r, transfer);
 
 /** Progress for one job: every milestone, but counted progress within a step at most every 50 ms. */
 function reporter(id: number) {
@@ -194,7 +195,10 @@ async function drawImage(id: number, set: Settings, report: (p: StageProgress) =
     scored = { cov: coverage(drawing.pens, { x0: t.x0, y0: t.y0, cell: TARGET_CELL, W: t.W, H: t.H }, scene.set.penWidth, scene.set.mono), target: t };
     picks = drawing.picks;
     tally = filed;
-    post({ id, kind: 'done', tintedPreview, svg, stats: planned.stats, counts: drawing.counts, census: drawing.census, features: features(filed), region: scene.region, ms: performance.now() - t0, likeness: score(scene.set) ?? undefined, pins: scene.pins, sites: scene.sites });
+    // How the town was planned, for the preview's Plan view; its grids move to the main thread.
+    const plan = planOf(scene);
+    const grids = [plan.label, plan.level, plan.warmth, plan.tone, plan.ink, plan.settlement].map((g) => g.buffer);
+    post({ id, kind: 'done', tintedPreview, svg, stats: planned.stats, counts: drawing.counts, census: drawing.census, features: features(filed), region: scene.region, ms: performance.now() - t0, likeness: score(scene.set) ?? undefined, pins: scene.pins, sites: scene.sites, plan }, grids);
   } catch (err) {
     post({ id, kind: 'error', text: err instanceof Error ? err.message : String(err), tooBig: false });
   }

@@ -6,6 +6,7 @@ import { imageFeatures } from './image-features';
 import { imageScene, plausibility, type Picture, type Scene } from '../src/image';
 import { TARGET_CELL } from '../src/image-read';
 import { blur, coverage, LABELS, likeness, oklab, toGamma, type Label, type Likeness } from '../src/image-tone';
+import { ZONES } from '../src/image-plan';
 import { predict } from '../src/image-tune';
 import { labelAt, type Zones } from '../src/image-zones';
 import { RANKS, sitesOf } from '../src/image-siting';
@@ -70,11 +71,6 @@ export type LikenessResult = {
   guard: { predicted: number[]; drawn: number[] };
 };
 
-/** A colour per label for the zone view: water blue, green things green, built things warm to dark. */
-const ZONE_COLOUR: Record<Label, [number, number, number]> = {
-  water: [70, 130, 210], plaza: [235, 235, 225], sand: [240, 220, 150], meadow: [190, 225, 150], field: [215, 210, 120], park: [120, 190, 110],
-  allot: [160, 170, 90], wood: [40, 110, 60], works: [150, 150, 165], suburb: [240, 175, 150], rows: [215, 120, 100], old: [170, 70, 60], blocks: [120, 95, 110], towers: [50, 45, 60],
-};
 
 /** The settings a case is drawn with: the app's defaults in image mode, as on first switching to it, at this scale. */
 export function caseSettings(pic: Picture, scale: number, o: LikenessOptions = {}): Settings {
@@ -154,7 +150,7 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
     edges.data.set(t.edge[i] > 0 ? [230, 40, 40] : t.ridge[i] > 0 ? [230, 200, 0] : t.ridge[i] < 0 ? [40, 80, 230] : [g, g, g], i * 3);
     const [gx, gy] = scene.cam.ground(t.x0 + ((i % t.W) + 0.5) * t.cell, t.y0 + (Math.floor(i / t.W) + 0.5) * t.cell);
     const l = labelAt(scene.zones, gx, gy);
-    zones.data.set(l ? ZONE_COLOUR[l] : [255, 255, 255], i * 3);
+    zones.data.set(l ? ZONES[l].colour : [255, 255, 255], i * 3);
   }
   const shares: Partial<Record<Label, number>> = {};
   for (const v of scene.zones.label) shares[LABELS[v]] = (shares[LABELS[v]] ?? 0) + 1 / scene.zones.label.length;
