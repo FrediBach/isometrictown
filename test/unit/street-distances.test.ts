@@ -113,3 +113,21 @@ test('opposite pavement walks choose the shortest clear marked crossing on the f
   town.ways[1].bridge = true;
   expect(walk()?.crossing).toEqual(near);
 });
+
+test('a pavement turns on a shared clear corner between streets of different widths', () => {
+  const town = empty();
+  const home: Way = { kind: 'road', cls: 'minor', width: 6, pts: [0, 80, 0, 0] };
+  const school: Way = { kind: 'road', cls: 'minor', width: 10, pts: [0, 0, 100, 0] };
+  town.ways.push(home, school);
+  const routes = () => schoolPavements(town)({ access: 'clear', outcome: 'near junction', school: [50, 12], from: [50, 10], streetPoint: [50, 0] });
+  const walk = () => routes()?.([7, 40], [0, 40]);
+  expect(walk()).toMatchObject({ junction: [0, 0], points: [7, 40, 4.25, 40, 4.25, 6.25, 50, 6.25, 50, 10] });
+  expect(routes()?.([-7, 40], [0, 40])).toBeNull();
+  home.pts = [0, 0, 0, 2, 0, 4, 0, 80];
+  expect(walk()?.junction).toEqual([0, 0]);
+  town.ways.push({ kind: 'road', cls: 'minor', width: 4, pts: [0, 0, 40, 40] });
+  expect(walk()).toBeNull();
+  town.ways.pop();
+  home.pts = [0, -10, 0, 80];
+  expect(walk()).toBeNull();
+});
