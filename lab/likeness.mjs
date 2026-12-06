@@ -120,6 +120,10 @@ for (const picture of pictures) {
       const file = `${picture}-${scale}`;
       writeFileSync(path.join(outDir, `${file}.svg`), r.svg);
       writeFileSync(path.join(outDir, `${file}-sites.json`), JSON.stringify(r.sitesAt));
+      writeFileSync(path.join(outDir, `${file}-station.json`), JSON.stringify(r.stationAttempts, null, 2));
+      writeFileSync(path.join(outDir, `${file}-farms.json`), JSON.stringify(r.farms));
+      if (r.farmMap) writeFileSync(path.join(outDir, `${file}-farms.svg`), r.farmMap);
+      if (r.stationMap) writeFileSync(path.join(outDir, `${file}-station.svg`), r.stationMap);
       if (png) {
         writeFileSync(path.join(outDir, `${file}-look.png`), encodePng(r.look));
         writeFileSync(path.join(outDir, `${file}-squint.png`), encodePng(r.squint));
@@ -139,7 +143,7 @@ for (const picture of pictures) {
       const sites = Object.entries(r.sites).sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k} ${n}`);
       console.log(`${''.padEnd(22)} ${r.settlements.slice(0, 4).join(', ') || 'no settlements'}; ${sites.join(', ') || 'no amenities'}`);
       const { marks, ...stats } = r.stats;
-      report.cases.push({ picture, scale, file, rect: r.rect, likeness: l, ms, features: r.features, sites: r.sites, settlements: r.settlements, shares: r.shares, realism: r.realism, streets: r.streets, violations: r.violations, blocks: r.blocks, lots: r.lots, implausible: r.implausible, corr: r.corr, guard: r.guard, counts: r.counts, tone: stats.tone, solid: stats.solid, waste: stats.total.waste, minutes: stats.total.seconds / 60 });
+      report.cases.push({ picture, scale, file, farmyards: r.farms.placed.length, unmetFarms: r.farms.unmetTownFarms, station: r.stationAttempts.at(-1)?.reason ?? 'placed', rect: r.rect, likeness: l, ms, features: r.features, sites: r.sites, settlements: r.settlements, shares: r.shares, realism: r.realism, streets: r.streets, violations: r.violations, blocks: r.blocks, lots: r.lots, implausible: r.implausible, corr: r.corr, guard: r.guard, counts: r.counts, tone: stats.tone, solid: stats.solid, waste: stats.total.waste, minutes: stats.total.seconds / 60 });
     } catch (e) {
       console.log(`${label} failed: ${e instanceof Error ? e.stack : e}`);
       report.cases.push({ picture, scale, error: String(e) });
@@ -213,6 +217,8 @@ function html(r, withPng) {
       }
       const l = c.likeness;
       body += `<h3>1:${c.scale} <small>likeness ${fmt(l.score * 100, 1)} · ΔE ${fmt(l.dE[0], 3)} / ${fmt(l.dE[1], 3)} · SSIM ${fmt(l.ssim, 3)} · tone ${pct(c.tone)} · waste ${pct(c.waste)} · ${fmt(c.counts.buildings)} buildings · ${c.streets} streets${c.violations.length ? ` · <span class="bad">${c.violations.length} street rules broken</span>` : ''}${c.implausible?.length ? ` · <span class="bad">${c.implausible.join('; ')}</span>` : ''} · ${fmt(c.minutes, 0)} min to plot · ${c.ms.total} ms</small></h3>`;
+      body += `<p><a href="${c.file}-station.json">Station placement</a> · ${c.station === 'placed' ? `<a href="${c.file}-station.svg">Walk from street to hall via platform</a>` : esc(c.station)}</p>`;
+      body += `<p><a href="${c.file}-farms.json">Independent farmyards</a> · ${c.farmyards ? `<a href="${c.file}-farms.svg">${c.farmyards} yard-to-lane gap${c.farmyards === 1 ? '' : 's'}</a>` : 'none placed'} · ${c.unmetFarms} unmet town requests</p>`;
       if (Object.keys(c.features).length) body += `<p>${Object.entries(c.features).map(([k, v]) => `${esc(k)} ${pct(v)}`).join(' · ')}</p>`;
       if (withPng) body += `<div class="row"><figure><img src="${picture}-source.png" alt=""><figcaption>Picture</figcaption></figure><figure><img src="${c.file}-look.png" alt=""><figcaption>What it should look like</figcaption></figure><figure><img src="${c.file}-squint.png" alt=""><figcaption>What it looks like</figcaption></figure><figure><a href="${c.file}.svg"><img src="${existsSync(path.join(outDir, `${c.file}.png`)) ? `${c.file}.png` : `${c.file}.svg`}" alt=""></a><figcaption>Drawing</figcaption></figure><figure><img src="${c.file}-edges.png" alt=""><figcaption>Edges (red), bright (yellow) and dark (blue) lines</figcaption></figure><figure><img src="${c.file}-zones.png" alt=""><figcaption>Zones: ${esc(Object.entries(c.shares).sort((a, b) => b[1] - a[1]).filter(([, v]) => v >= 0.02).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', '))}</figcaption></figure></div>`;
     }

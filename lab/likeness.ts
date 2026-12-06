@@ -4,6 +4,7 @@
  */
 import { imageFeatures } from './image-features';
 import { imageScene, plausibility, type Picture, type Scene } from '../src/image';
+import type { StationAttempt } from '../src/image-rail';
 import { TARGET_CELL } from '../src/image-read';
 import { blur, coverage, LABELS, likeness, oklab, toGamma, type Label, type Likeness } from '../src/image-tone';
 import { ZONES } from '../src/image-plan';
@@ -55,6 +56,10 @@ export type LikenessResult = {
   sites: Record<string, number>;
   /** Where each of those shows on the sheet, mm, for close-ups. */
   sitesAt: { kind: string; sx: number; sy: number }[];
+  stationAttempts: StationAttempt[];
+  stationMap?: string;
+  farms: ReturnType<typeof farmReport>;
+  farmMap?: string;
   /** The settlements in the plan, largest first: rank, homes, and whether they run off the plan. */
   settlements: string[];
   violations: string[];
@@ -173,6 +178,10 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
     features: imageFeatures(name, scene, pic, scored.views),
     sites: siteCounts(scene),
     sitesAt: sitesOnSheet(scene),
+    stationAttempts: scene.stationAttempts,
+    stationMap: stationMap(scene),
+    farms: farmReport(scene),
+    farmMap: farmMap(scene),
     settlements: (scene.homes?.settlements ?? []).filter((s) => s.homes >= 1).sort((a, b) => b.homes - a.homes).map((s) => `${RANKS[s.rank]} ${Math.round(s.homes)}${s.open ? ' open' : ''}`),
     streets: scene.streets.edges.length,
     violations: streetRules(scene.streets),
@@ -258,4 +267,75 @@ function siteCounts(scene: Scene): Record<string, number> {
   const out: Record<string, number> = {};
   for (const { kind } of sitesOnSheet(scene)) out[kind] = (out[kind] ?? 0) + 1;
   return out;
+}
+
+/** A close-up of the realised station approach, projected onto the sheet in millimetres. */
+function stationMap(scene: Scene): string | undefined {
+  const site = scene.stationAttempts.find(s => s.status === 'placed');
+  if (!site || site.status !== 'placed') return;
+  const hall = project(scene, site.footprint), platform = project(scene, site.platform), walk = project(scene, site.walk);
+  const points = [...hall, ...platform, ...walk];
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const left = Math.min(...xs) - 2, top = Math.min(...ys) - 2;
+  const width = Math.max(...xs) + 2 - left, height = Math.max(...ys) + 2 - top;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${width} ${height}">
+<title>Walk from the street along the platform to the station door</title>
+<rect x="${left}" y="${top}" width="${width}" height="${height}" fill="white"/>
+<polyline points="${project(scene, site.street).join(' ')}" fill="none" stroke="#aaa" stroke-width=".8"/>
+<polygon points="${hall.join(' ')}" fill="#ddd" stroke="#555" stroke-width=".25"/>
+<polyline points="${platform.join(' ')}" fill="none" stroke="#555" stroke-width=".45"/>
+<polyline points="${walk.join(' ')}" fill="none" stroke="#b44021" stroke-width=".32"/>
+</svg>`;
+}
+
+/** Project ground outlines onto the drawing sheet. */
+function project(scene: Scene, pts: number[]): number[][] {
+  const out: number[][] = [];
+  for (let i = 0; i < pts.length; i += 2)
+    out.push([scene.cam.sx(pts[i], pts[i + 1]), scene.cam.sy(pts[i], pts[i + 1], 0)]);
+  return out;
+}
+
+/** Include the actual parcels and lanes so the survey can be read without the town in memory. */
+function farmReport(scene: Scene) {
+  const { placed, omittedPins, unmetTownFarms } = scene.farms;
+  const fields = [...new Set(placed.map(f => f.fieldIndex))].map(index => {
+    const field = scene.town.cover[index];
+    return { index, kind: field.cls, rings: field.shape.map(r => r.pts) };
+  });
+  const lanes = [...new Set(placed.map(f => f.laneIndex))].map(index => {
+    const w = scene.town.ways[index];
+    return { index, kind: w.cls, width: w.width, centreline: w.pts };
+  });
+  return { placed: placed.map(f => ({ ...f, gapMetres: Math.hypot(f.gap[2] - f.gap[0], f.gap[3] - f.gap[1]) })),
+    fields, lanes, omittedPins, unmetTownFarms };
+}
+
+/** One close-up per independent yard. A dashed line measures the missing approach. */
+function farmMap(scene: Scene): string | undefined {
+  const farms = scene.farms.placed;
+  if (!farms.length) return;
+  const cols = Math.min(4, farms.length);
+  const panels = farms.map((farm, i) => {
+    const yard = project(scene, farm.yard), barn = project(scene, farm.barn), gap = project(scene, farm.gap);
+    const road = scene.town.ways[farm.laneIndex];
+    const [lx, ly, yx, yy] = farm.gap;
+    const metres = Math.hypot(yx - lx, yy - ly);
+    const halfWidth = road.width / 2;
+    const lanePoint = project(scene, [lx - halfWidth * (yx - lx) / metres, ly - halfWidth * (yy - ly) / metres]);
+    const points = [...yard, ...gap, ...lanePoint];
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+    const pad = 5 * scene.cam.s;
+    const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad;
+    const width = Math.max(...xs) + pad - x, height = Math.max(...ys) + pad - y;
+    const dx = (i % cols) * 160, dy = Math.floor(i / cols) * 145;
+    return `<svg x="${dx}" y="${dy}" width="155" height="120" viewBox="${x} ${y} ${width} ${height}">
+<polyline points="${project(scene, road.pts).join(' ')}" fill="none" stroke="#999" stroke-width="${scene.cam.s}"/>
+<polygon points="${yard.join(' ')}" fill="#ebe8db" stroke="#777" stroke-width="${scene.cam.s * .5}"/>
+<polygon points="${barn.join(' ')}" fill="#777"/>
+<polyline points="${gap.join(' ')}" fill="none" stroke="#b44021" stroke-width="${scene.cam.s}" stroke-dasharray="${2 * scene.cam.s} ${scene.cam.s}"/>
+<circle cx="${gap[0][0]}" cy="${gap[0][1]}" r="${scene.cam.s}" fill="#b44021"/>
+</svg><text x="${dx + 6}" y="${dy + 135}" font-family="sans-serif" font-size="12">Yard ${i + 1} · gap ${metres.toFixed(1)} m</text>`;
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * 160} ${Math.ceil(farms.length / cols) * 145}"><title>Gaps from fitted farmyards to their selected lanes</title><rect width="100%" height="100%" fill="white"/>${panels.join('')}</svg>`;
 }

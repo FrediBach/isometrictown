@@ -8,12 +8,12 @@
  * the blocks between them are cut into lots (`image-blocks.ts`), each with buildings the way its
  * zone builds, and a few landmarks (`image-buildings.ts`).
  */
-import { villageRailway } from './image-rail';
+import { villageRailway, type StationAttempt } from './image-rail';
 import { ROCK_RATE, rockSites } from './image-rock';
 import { ferryLandings } from './image-ferries';
 import { Shores } from './image-harbours';
 import { Airfields } from './image-airfields';
-import { chimneyStacks, farmsteads, villageBarns } from './image-works';
+import { chimneyStacks, farmsteads, villageBarns, type FarmSurvey } from './image-works';
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
 import { amenitiesOf, leftOut, parkingSites, reserveSites, SITE_SIZE, type Anchor } from './image-amenities';
@@ -87,7 +87,7 @@ export function imageRegion(set: Settings): Region {
 }
 
 /** Everything a drawing from an image needs: the drawn-as settings, the camera, the target, the land plan and the town. */
-export type Scene = { tintedSource?: Picture; set: Settings; cam: Camera; frame: Frame; box: [number, number, number, number]; target: Target; zones: Zones; streets: Graph; blocks: Block[]; town: Town; region: Region; style: Style; prediction?: Prediction; /** The settings masks change over parts of the picture, on the target's grid. */ masks?: MaskField; /** What became of each pin. */ pins?: PinOutcomes; /** Who lives where, and the settlements they make. */ homes?: Homes; /** The town's own sites on the picture, for the pin panel. */ sites?: TownSite[] };
+export type Scene = { farms: FarmSurvey; stationAttempts: StationAttempt[]; tintedSource?: Picture; set: Settings; cam: Camera; frame: Frame; box: [number, number, number, number]; target: Target; zones: Zones; streets: Graph; blocks: Block[]; town: Town; region: Region; style: Style; prediction?: Prediction; /** The settings masks change over parts of the picture, on the target's grid. */ masks?: MaskField; /** What became of each pin. */ pins?: PinOutcomes; /** Who lives where, and the settlements they make. */ homes?: Homes; /** The town's own sites on the picture, for the pin panel. */ sites?: TownSite[] };
 
 /**
  * Settings the layout depends on. Colour zoning uses the Classic pens on white paper.
@@ -106,7 +106,7 @@ const SITING: (keyof Settings)[] = ['imageAmenities'];
 /** The last town laid out and the last target read, kept pristine: rendering writes into buildings. */
 let laid: { key: string; zoneKey: string; zones: Zones; streets: Streetscape } | null = null;
 let sited: { key: string; layout: Layout } | null = null;
-let built: { key: string; town: Town; pinsMade: string[] } | null = null;
+let built: { farms: FarmSurvey; key: string; town: Town; pinsMade: string[] } | null = null;
 let tinted: { key: string; picture: Picture } | undefined;
 let read: { key: string; target: Target } | null = null;
 
@@ -160,16 +160,16 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
     sited = { key: siteKey, layout: siteLayout(laid.streets, target, drawn, cam, box, style, masks, pins) };
   }
   const layout = sited.layout;
-  const scene = { tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: layout.streets, region, style, masks, homes: layout.context.homes };
+  const scene = { stationAttempts: laid.streets.stationAttempts, tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: layout.streets, region, style, masks, homes: layout.context.homes };
   if (tuned) {
     const experiment = imageBuild(layout, scene.target, drawn, cam, note, true, undefined, masks, pins);
     revealMonuments(experiment.town, layout.context, pins, drawn);
-    return { ...scene, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, layout, drawn.scale, experiment.pinsMade) };
+    return { ...scene, farms: experiment.farms, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, layout, drawn.scale, experiment.pinsMade) };
   }
   const buildKey = siteKey + keyOf(pic, drawn, BUILD_KEYS) + masksKey(drawn.imageMasks, BUILD_KEYS) + pinsKey(drawn.imagePins, 'build');
   if (built?.key !== buildKey) {
-    const { town, pinsMade } = imageBuild(layout, target, { ...drawn, imageRelief: 0 }, cam, note, false, undefined, masks, pins);
-    built = { key: buildKey, town, pinsMade };
+    const { town, pinsMade, farms } = imageBuild(layout, target, { ...drawn, imageRelief: 0 }, cam, note, false, undefined, masks, pins);
+    built = { key: buildKey, town, pinsMade, farms };
   }
   const town = structuredClone(built.town);
   imageHeights(town, target, cam, drawn, layout.context, masks);
@@ -184,7 +184,7 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
     const mark = SITE_MARKS[kind];
     return !mark || shows(cam, mark[0], mark[1]);
   });
-  return { ...scene, blocks: layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, layout, drawn.scale, built.pinsMade) : undefined, sites };
+  return { ...scene, farms: built.farms, blocks: layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, layout, drawn.scale, built.pinsMade) : undefined, sites };
 }
 
 /** Where each kind of landmark pin finds what it asked for in the town. */
@@ -277,7 +277,7 @@ function frameVary(frame: Frame, seed: number): Vary {
   return (x, y, salt) => hash(Math.round(frame.mx0 + x / frame.k), Math.round(frame.my0 + y / frame.k), seed, salt);
 }
 
-export type Streetscape = { town: Town; graph: Graph; blocks: Block[]; occ: Occupancy; zones: Zones; vary: Vary; paths: Way[]; ways: Way[]; cores: [number, number][]; squares: number; homes: Homes; pinsMade: string[] };
+export type Streetscape = { stationAttempts: StationAttempt[]; town: Town; graph: Graph; blocks: Block[]; occ: Occupancy; zones: Zones; vary: Vary; paths: Way[]; ways: Way[]; cores: [number, number][]; squares: number; homes: Homes; pinsMade: string[] };
 
 /** Lay out a land plan's ground, streets and blocks, and what stands among them regardless of sites: piers, the railway, rock. */
 export function streetLayout(zones: Zones, target: Target, set: Settings, cam: Camera, frame: Frame, box: [number, number, number, number], style: Style, note: (text: string) => void = () => {}, masks?: MaskField, pins?: PlacedPin[]): Streetscape {
@@ -355,18 +355,24 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
     town.ways.splice(town.ways.indexOf(tram), 1);
     for (const w of tramStreets) w.streetTram = false;
   }
-  let station = false;
-  for (const p of pinsAt(pins, 'layout')) if (!station && p.kind === 'station' && villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, { x: p.x, y: p.y, reach: pinReach(set.scale) }, ends)) {
-    station = true;
-    pinsMade.push(p.id);
+  const stationAttempts: StationAttempt[] = [];
+  for (const p of pinsAt(pins, 'layout')) {
+    if (p.kind !== 'station') continue;
+    const station = villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, { ...p, reach: pinReach(set.scale) }, ends);
+    stationAttempts.push(station);
+    if (station.status === 'placed') {
+      pinsMade.push(p.id);
+      break;
+    }
   }
-  if (!station) villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, undefined, ends);
+  if (stationAttempts.at(-1)?.status !== 'placed')
+    stationAttempts.push(villageRailway(town, st.cores, zones, cam, target, occ, streams, vary, housing, undefined, ends));
   if (ends && tram && !town.ways.some((w) => w.kind === 'rail' && linesCross(w.pts, tram.pts))) {
     town.ways.push(tram);
     for (const w of tramStreets) w.streetTram = true;
   }
   pinsMade.push(...rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, new Ground(town), occ, vary, pins, ROCK_RATE[style.id] ?? 1, pinReach(set.scale)));
-  return { town, graph: st.graph, blocks, occ, zones, vary, paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade };
+  return { stationAttempts, town, graph: st.graph, blocks, occ, zones, vary, paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade };
 }
 
 /**
@@ -428,7 +434,7 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
  * out when `seenBefore` says so (§14.3). Tuning gains no likeness yet (see the plan's notes from
  * M5), so drawings are built untuned.
  */
-export function imageBuild(layout: Layout, target: Target, set: Settings, cam: Camera, note: (text: string) => void = () => {}, tuned = false, seenBefore?: Seen, masks?: MaskField, pins?: PlacedPin[]): { town: Town; blocks: Block[]; prediction: Prediction | null; pinsMade: string[] } {
+export function imageBuild(layout: Layout, target: Target, set: Settings, cam: Camera, note: (text: string) => void = () => {}, tuned = false, seenBefore?: Seen, masks?: MaskField, pins?: PlacedPin[]): { town: Town; blocks: Block[]; prediction: Prediction | null; pinsMade: string[]; farms: FarmSurvey } {
   // Buildings add land use, and rendering can put roundabout islands in the parks.
   const town: Town = { ...layout.town, green: [...layout.town.green], landuse: [...layout.town.landuse], pois: [...layout.town.pois] };
   const blocks = structuredClone(layout.blocks);
@@ -466,7 +472,8 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   town.pools = built.pools;
   town.landuse.push(...built.landuse);
   villageBarns(town, ctx);
-  const works = [...farmsteads(town, ctx), ...chimneyStacks(town, ctx)];
+  const farms = farmsteads(town, ctx);
+  const works = [...farms.placed.flatMap(f => f.pinId === null ? [] : [f.pinId]), ...chimneyStacks(town, ctx)];
   // Trees round churchyards and cemeteries, pinned or the town's own, before the sites set aside for them count as built on.
   const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved || a.sitePin)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites), ...works];
@@ -504,7 +511,7 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   town.nearby = { landuse: town.landuse, pois: town.pois, numbers: [], helipads: [], ways: town.ways };
   // Drawings shape heights afterwards, on a copy, with the masks' own strengths.
   imageHeights(town, target, cam, set, ctx, set.imageRelief > 0 ? masks : undefined);
-  return { town, blocks, prediction, pinsMade };
+  return { town, blocks, prediction, pinsMade, farms };
 }
 
 /**

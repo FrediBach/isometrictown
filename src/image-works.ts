@@ -48,11 +48,25 @@ const BARN_HEIGHT = 7;
 const FARM_SPACING = 0.6;
 const FARM_LEAST = 220;
 
+/** An independent farmyard and the frontage used to place it, in local metres. */
+export type FarmPlacement = {
+  pinId: string | null; centre: [number, number]; fieldIndex: number; laneIndex: number; yard: number[]; barn: number[];
+  /** From the edge of the selected lane to the facing edge of the yard. The planner leaves this gap open. */
+  gap: number[];
+};
+
+/** The independent farms the planner fitted and the requests left over after trying the available frontages. */
+export type FarmSurvey = {
+  placed: FarmPlacement[];
+  omittedPins: { pinId: string; reason: string }[];
+  unmetTownFarms: number;
+};
+
 /**
  * The farm a road or track can serve at a point along it: a barn in its yard to one side, then the
  * other, then further back, wherever `keep` allows.
  */
-function farmBeside(town: Town, c: WorksContext, fields: Town['cover'], w: Way, mx: number, my: number, ux: number, uy: number, side: number, keep: (x: number, y: number) => boolean = () => true): [number, number] | null {
+function farmBeside(town: Town, c: WorksContext, fields: Town['cover'], w: Way, mx: number, my: number, ux: number, uy: number, side: number, pinId: string | null, keep: (x: number, y: number) => boolean = () => true): FarmPlacement | null {
   const { box, ground, laid, z } = c;
   const back = w.width / 2 + 22 + 10 * c.vary(mx, my, 14754);
   // A wider verge or another building may leave the first clear field farther from the road.
@@ -66,13 +80,16 @@ function farmBeside(town: Town, c: WorksContext, fields: Town['cover'], w: Way, 
     const reach = Math.hypot(YARD[0] / 2, YARD[1] / 2);
     if (ground.front(x, y) < reach || !ground.clear(yard) || laid.touches(yard)) continue;
     if (c.cam && c.cam.panelAtGround(x, y) < 0) continue;
-    if (!fields.some(a => inShape(a.shape, x, y) && a.shape.every(r => toRing(x, y, r.pts) > reach))) continue;
+    const field = fields.find(a => inShape(a.shape, x, y) && a.shape.every(r => toRing(x, y, r.pts) > reach));
+    if (!field) continue;
     const pts = corners({ ...site, L: BARN[0], w: BARN[1] });
     town.buildings.push({ shape: [{ pts, seam: new Uint8Array(4) }], h: BARN_HEIGHT, min: 0 });
     town.tagged.push({ x, y, building: 'barn', roof: 'gabled', from: 'image' });
     town.landuse.push({ cls: 'farmyard', shape: [{ pts: yard, seam: new Uint8Array(4) }] });
+    const nx = -uy * Math.sign(offset), ny = ux * Math.sign(offset);
     laid.add(yard);
-    return [x, y];
+    return { pinId, centre: [x, y], fieldIndex: town.cover.indexOf(field), laneIndex: town.ways.indexOf(w), yard, barn: pts,
+      gap: [mx + nx * w.width / 2, my + ny * w.width / 2, x - nx * YARD[1] / 2, y - ny * YARD[1] / 2] };
   }
   return null;
 }
@@ -84,16 +101,20 @@ const farmAccess = (w: Way) => !w.bridge && !w.service && (w.cls === 'track' || 
  * Farmsteads among the fields, beside roads and farm tracks: the pinned ones first, each beside the
  * road or track nearest its pin, then the town's own, as many as the style's farms hold its open land
  * (`FARM_HA`), times Amenities, spread over it and leaning to the edge of the village in the styles
- * whose farmers live there. The ids of the pins that got one.
+ * whose farmers live there. Records the fitted yards and unmet requests.
  */
-export function farmsteads(town: Town, c: WorksContext): string[] {
-  const made: string[] = [];
+export function farmsteads(town: Town, c: WorksContext): FarmSurvey {
+  const survey: FarmSurvey = { placed: [], omittedPins: [], unmetTownFarms: 0 };
   const fields = town.cover.filter(a => a.cls === 'farmland' || a.cls === 'meadow');
-  if (!fields.length) return made;
-  const farms: [number, number][] = [];
+
+  const farms = survey.placed;
   const reach = pinReach(c.set.scale);
   for (const p of pinsAt(c.pins, 'build')) {
-    if (p.kind !== 'farm' || town.buildings.length >= MAX_BUILDINGS) continue;
+    if (p.kind !== 'farm') continue;
+    if (!fields.length || town.buildings.length >= MAX_BUILDINGS) {
+      survey.omittedPins.push({ pinId: p.id, reason: fields.length ? 'building limit reached' : 'no farmland or meadow' });
+      continue;
+    }
     const spots: [number, Way, number, number, number, number][] = [];
     for (const w of town.ways) {
       if (!farmAccess(w)) continue;
@@ -102,16 +123,19 @@ export function farmsteads(town: Town, c: WorksContext): string[] {
       });
     }
     spots.sort((a, b) => a[0] - b[0]);
+    const before = farms.length;
     for (const [, w, mx, my, ux, uy] of spots.slice(0, 80)) {
       // The side the pin is on first.
       const side = (p.x - mx) * -uy + (p.y - my) * ux >= 0 ? 1 : -1;
-      const at = farmBeside(town, c, fields, w, mx, my, ux, uy, side, (x, y) => Math.hypot(x - p.x, y - p.y) <= reach);
+      const at = farmBeside(town, c, fields, w, mx, my, ux, uy, side, p.id, (x, y) => Math.hypot(x - p.x, y - p.y) <= reach);
       if (!at) continue;
       farms.push(at);
-      made.push(p.id);
       break;
     }
+    if (farms.length === before) survey.omittedPins.push({ pinId: p.id,
+      reason: spots.length ? 'no fitting yard on the sampled frontages' : 'no eligible frontage in reach' });
   }
+  if (!fields.length) return survey;
 
   // The town's own: how much open land shows, and how many farms the style keeps on it.
   const { z, homes: h, cam } = c;
@@ -127,7 +151,7 @@ export function farmsteads(town: Town, c: WorksContext): string[] {
   const per = FARM_HA[c.style.id] ?? FARM_HA_DEFAULT;
   const expected = ha / per;
   const wanted = Math.floor(expected) + (c.vary(0, 0, 14240) < expected % 1 ? 1 : 0) - farms.length;
-  if (wanted <= 0) return made;
+  if (wanted <= 0) return survey;
   const nucleated = NUCLEATED.has(c.style.id);
   const spacing = Math.max(FARM_LEAST, FARM_SPACING * Math.sqrt(per * 10000));
   const dark = (x: number, y: number) => {
@@ -153,17 +177,18 @@ export function farmsteads(town: Town, c: WorksContext): string[] {
     });
   }
   let tries = 4 * wanted + 8;
-  choose(spots, ({ x, y, belt, v }) => {
+  const placed = choose(spots, ({ x, y, belt, v }) => {
     const f = amount(x, y), gap = apart(belt ? BELT_SPACING : spacing, Math.max(1, f));
-    return f <= 0 || farms.some(([a, b]) => Math.hypot(a - x, b - y) < gap) ? -Infinity : v;
+    return f <= 0 || farms.some(({ centre: [a, b] }) => Math.hypot(a - x, b - y) < gap) ? -Infinity : v;
   }, ({ w, x, y, ux, uy }) => {
     if (tries-- <= 0 || town.buildings.length >= MAX_BUILDINGS) return false;
-    const at = farmBeside(town, c, fields, w, x, y, ux, uy, c.vary(x, y, 14753) < 0.5 ? -1 : 1);
+    const at = farmBeside(town, c, fields, w, x, y, ux, uy, c.vary(x, y, 14753) < 0.5 ? -1 : 1, null);
     if (!at) return false;
     farms.push(at);
     return true;
   }, -Infinity, wanted);
-  return made;
+  survey.unmetTownFarms = wanted - placed;
+  return survey;
 }
 
 /**
@@ -253,7 +278,7 @@ const HALLS = new Set(['industrial', 'warehouse']);
 /**
  * Chimney stacks on works halls (`Building.stack`, which the renderer's `chimneys()` follows): the
  * pinned ones on the hall nearest each pin, then the style's share of the large halls, times
- * Amenities. Every other hall is marked to have none. The ids of the pins that got one.
+ * Amenities. Every other hall is marked to have none. Records the fitted yards and unmet requests.
  */
 export function chimneyStacks(town: Town, c: Pick<WorksContext, 'pins' | 'set' | 'vary' | 'style' | 'amenity'>): string[] {
   const made: string[] = [];

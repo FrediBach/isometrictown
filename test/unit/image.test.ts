@@ -740,23 +740,34 @@ describe('image neighbourhood amenities', () => {
     expect(clear.cover.map(a => a.cls)).toEqual(['meadow']);
   });
 
-  test("a pinned barn and its silo yard fit beside a field track, on the pin's side, and stay out of the next parcel", () => {
+  test.each([0, 6])("a pinned barn and its yard fit on the pin's side of a %d m field track", width => {
     const town = empty();
     const field = [{ pts: [0, 0, 200, 0, 200, 200, 0, 200], seam: new Uint8Array(4) }];
     town.cover.push({ cls: 'farmland', shape: field });
-    town.ways.push({ kind: 'path', cls: 'track', width: 0, pts: [20, 100, 170, 100] });
+    town.ways.push({ kind: 'path', cls: 'track', width, pts: [20, 100, 170, 100] });
     const z: Zones = { x0: 0, y0: 0, W: 1, H: 1, cell: 200, label: Uint8Array.of(LABELS.indexOf('field')), level: new Float32Array(1), warmth: new Float32Array(1), sp: new Int32Array(1) };
     const set = { ...DEFAULT_SETTINGS, source: 'image' as const, scale: 2500 };
     const pin = { id: 'p1', kind: 'farm' as const, sx: 0, sy: 0, sr: 0, sf: 0, x: 95, y: 70 };
     // At Amenities 0 the town adds none of its own, so the pin's is the only farm.
-    const made = farmsteads(town, { box: [0, 0, 200, 200], vary: () => 0, laid: new Footprints(), ground: new Ground(town), z, pins: [pin], set, cam: new Camera(set), target: {} as Target, style: STYLES.central, amenity: () => 0 });
-    expect(made).toEqual(['p1']);
+    const place = () => farmsteads(town, { box: [0, 0, 200, 200], vary: () => 0, laid: new Footprints(), ground: new Ground(town), z, pins: [pin], set, cam: new Camera(set), target: {} as Target, style: STYLES.central, amenity: () => 0 });
+    const survey = place();
+    expect(survey).toMatchObject({ placed: [{ pinId: 'p1', laneIndex: 0, fieldIndex: 0 }], unmetTownFarms: 0, omittedPins: [] });
+    const [lx, ly, yx, yy] = survey.placed[0].gap;
+    expect(lx).toBeCloseTo(yx);
+    expect(ly).toBe(100 - width / 2);
+    expect(ly - yy).toBeCloseTo(9);
+    expect(survey.placed[0].yard).toEqual(town.landuse[0].shape[0].pts);
+    expect(survey.placed[0].barn).toEqual(town.buildings[0].shape[0].pts);
     expect(town.tagged.map(t => t.building)).toEqual(['barn']);
     expect(town.tagged[0].y).toBeLessThan(100);
     expect(ringArea(town.buildings[0].shape[0].pts)).toBeCloseTo(288);
     const yard = town.landuse[0];
     expect(yard.cls).toBe('farmyard');
     expect([0, 2, 4, 6].every(i => inShape(field, yard.shape[0].pts[i], yard.shape[0].pts[i + 1]))).toBe(true);
+    town.ways[0].cls = 'footway';
+    expect(place().omittedPins).toEqual([{ pinId: 'p1', reason: 'no eligible frontage in reach' }]);
+    town.cover.length = 0;
+    expect(place().omittedPins).toEqual([{ pinId: 'p1', reason: 'no farmland or meadow' }]);
   });
 
   test.each([[0.45, 'pitch', 30, 17], [0.62, 'track', 90, 44]] as const)('a park fits the whole site for sport roll %s and keeps interior holes clear', (roll, cls, length, width) => {

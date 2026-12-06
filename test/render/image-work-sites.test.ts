@@ -77,6 +77,7 @@ describe('the village station', () => {
     const p = pin('station', 0.2, 0.3);
     const s = imageScene(gradient, settings(gradient, { imagePins: [p] }));
     expect(s.pins).toEqual({ [p.id]: true });
+    expect(s.stationAttempts).toMatchObject([{ status: 'placed', pinId: p.id }]);
     const stations = s.town.pois.filter((q) => q.cls === 'railway' && q.sub === 'station');
     expect(stations).toHaveLength(1);
     const [gx, gy] = ground(s, p, gradient);

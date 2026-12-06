@@ -13,8 +13,14 @@ import type { Building, Shape, Town, Way } from './tiles';
 const RAIL_END_NEAR = 60;
 const RAIL_END_MM = 6;
 
-type Front = { x: number; y: number; ux: number; uy: number; width: number; rank: number; parallel: boolean };
+type Front = { street: Way; x: number; y: number; ux: number; uy: number; width: number; rank: number; parallel: boolean };
 const shapeOf = (pts: number[]): Shape => [{ pts, seam: new Uint8Array(pts.length / 2) }];
+
+/** One station siting attempt, with its committed ground geometry in local metres. */
+export type StationAttempt = { kind: 'station'; pinId: string | null } & (
+  | { status: 'omitted'; reason: 'no settlement core' | 'no eligible street frontage' | 'no fitting rail alignment and station site' }
+  | { status: 'placed'; street: number[]; footprint: number[]; platform: number[]; walk: number[] }
+);
 
 /** Where rail pins want the line to cross the edge of the drawing (ground metres), and the ids of those the line honours. */
 export type RailEnds = { pins: { id: string; x: number; y: number }[]; made: string[] };
@@ -22,10 +28,12 @@ export type RailEnds = { pins: { id: string; x: number; y: number }[]; made: str
 /**
  * Fit a village station to a street frontage and reserve its platform and rail approaches: near the
  * main core, or within `pin.reach` of a station pin. Rail pins (`ends`, the first two) set where the
- * line leaves the sheet; two make a through station between them. Whether it found one.
+ * line leaves the sheet; two make a through station between them. Records the fitted walk from the
+ * street via the platform to the hall door.
  */
-export function villageRailway(town: Town, cores: [number, number][], z: Zones, cam: Camera, target: Target, occ: Occupancy, streams: Shape[], vary: (x: number, y: number, salt: number) => number, housing?: () => Building[], pin?: { x: number; y: number; reach: number }, ends?: RailEnds): boolean {
-  if (!cores.length) return false;
+export function villageRailway(town: Town, cores: [number, number][], z: Zones, cam: Camera, target: Target, occ: Occupancy, streams: Shape[], vary: (x: number, y: number, salt: number) => number, housing?: () => Building[], pin?: { id: string; x: number; y: number; reach: number }, ends?: RailEnds): StationAttempt {
+  const origin = { kind: 'station' as const, pinId: pin?.id ?? null };
+  if (!cores.length) return { ...origin, status: 'omitted', reason: 'no settlement core' };
   // How far a frontage stands from where the station is wanted: the pin, or else the nearest core.
   const away = pin ? (x: number, y: number) => Math.hypot(x - pin.x, y - pin.y) : (x: number, y: number) => Math.min(...cores.map(([cx, cy]) => Math.hypot(x - cx, y - cy)));
   const [left, top, right, bottom] = cam.rect;
@@ -76,9 +84,9 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
       if (distance > (pin ? pin.reach : 350)) return;
       const rank = distance + 90 * vary(x, y, 14900);
       for (const side of [-1, 1]) {
-        fronts.push({ x, y, ux: -side * ty, uy: side * tx, width: w.width, rank, parallel: false });
+        fronts.push({ street: w, x, y, ux: -side * ty, uy: side * tx, width: w.width, rank, parallel: false });
         const ux = side * tx, uy = side * ty, offset = w.width / 2 + 20;
-        fronts.push({ x: x - 32 * ux + offset * uy, y: y - 32 * uy - offset * ux, ux, uy,
+        fronts.push({ street: w, x: x - 32 * ux + offset * uy, y: y - 32 * uy - offset * ux, ux, uy,
           width: w.width, rank: rank - 10, parallel: true });
       }
     });
@@ -111,12 +119,12 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
     }
     f.rank += f.parallel ? (landCost(1) + landCost(-1)) / 2 : landCost(1);
   }
-  if (!fronts.length) return false;
+  if (!fronts.length) return { ...origin, status: 'omitted', reason: 'no eligible street frontage' };
   let homes: Building[] | undefined;
   const plots = new Index();
   const ground = { obstacles, ways, segments, z, cam, target };
   fronts.sort((a, b) => a.rank - b.rank);
-  type Site = { track: number[]; platform: number[]; access: number[]; door: number[]; building: number[]; hall: number[]; yard: number[]; forecourt: number[]; entrance: number[] };
+  type Site = { street: Way; track: number[]; platform: number[]; access: number[]; door: number[]; building: number[]; hall: number[]; yard: number[]; forecourt: number[]; entrance: number[] };
   let best: Site | undefined, bestCost = Infinity, bestMisses = Infinity, tried = 0, found = 0;
   const near = Math.max(RAIL_END_NEAR, RAIL_END_MM / cam.s);
   // Pinned ends make good sites rarer, so more are looked at.
@@ -231,13 +239,13 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
     if (misses < bestMisses || misses === bestMisses && cost < bestCost) {
       bestCost = cost;
       bestMisses = misses;
-      best = { track, platform, access, door: [...at(start + 17, 4.3), ...at(start + 17, 8)], building, hall, yard, forecourt,
+      best = { street: front.street, track, platform, access, door: [...at(start + 17, 4.3), ...at(start + 17, 8)], building, hall, yard, forecourt,
         entrance: strip(start + 16, start + 18, 6, 8) };
     }
     // With pins, keep looking until a site's line leaves the sheet near every one.
     if (found >= enough && bestMisses === 0) break;
   }
-  if (!best) return false;
+  if (!best) return { ...origin, status: 'omitted', reason: 'no fitting rail alignment and station site' };
   const { track, platform, access, door, building, hall, yard, forecourt, entrance } = best;
   // A rail pin is honoured where an end of the line leaves the sheet near it.
   if (ends) {
@@ -254,5 +262,5 @@ export function villageRailway(town: Town, cores: [number, number][], z: Zones, 
   town.tagged.push({ x: hall[0], y: hall[1], building: 'train_station', roof: 'hipped', from: 'image' });
   town.pois.push({ x: hall[0], y: hall[1], cls: 'railway', sub: 'station' });
   for (const ring of [corridor, yard, building, forecourt, entrance]) occ.fill([ring]);
-  return true;
+  return { ...origin, status: 'placed', street: best.street.pts, footprint: building, platform, walk: [...access, ...door] };
 }

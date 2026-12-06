@@ -27,12 +27,12 @@ function village(other: Way, transparent = false, valley = false) {
   const target = readImage(PICTURES.gradient(), set, cam.rect);
   if (transparent) target.weight.fill(0);
   const occ = new Occupancy(-1000, -1000, 2, 2000, 2000);
-  villageRailway(town, [[0, 0]], z, cam, target, occ, [], () => 0);
-  return town;
+  const attempt = villageRailway(town, [[0, 0]], z, cam, target, occ, [], () => 0);
+  return { town, attempt };
 }
 
 test('a routed railway keeps a straight platform and a walk from the street to the station', () => {
-  const town = village(crossing);
+  const { town, attempt } = village(crossing);
   expect(town.ways.slice(0, 2)).toEqual([road, crossing]);
   const [, , rail, platform, walk, door] = town.ways;
   expect(rail.kind).toBe('rail');
@@ -50,12 +50,17 @@ test('a routed railway keeps a straight platform and a walk from the street to t
   expect(town.tagged.map(t => t.building)).toEqual(['train_station']);
   expect(town.pois.map(p => p.sub)).toEqual(['station']);
   expect(new Ground(town).under((p[2] + p[4]) / 2, (p[3] + p[5]) / 2)).toBe('a railway');
-  expect(village(crossing)).toEqual(town);
-  expect(village(crossing, true).ways).toHaveLength(2);
+  expect(attempt).toEqual({ kind: 'station', pinId: null, status: 'placed', street: road.pts,
+    footprint: town.buildings[0].shape[0].pts, platform: platform.pts, walk: [...walk.pts, ...door.pts] });
+  expect(village(crossing)).toEqual({ town, attempt });
+  const omitted = village(crossing, true);
+  expect(omitted.attempt).toMatchObject({ status: 'omitted', reason: 'no eligible street frontage' });
+  expect(omitted.town.ways).toHaveLength(2);
 });
 
 test('a narrow valley can carry a through railway along the village street with the platform on the straight', () => {
-  const town = village(crossing, false, true);
+  const { town, attempt } = village(crossing, false, true);
+  expect(attempt).toMatchObject({ status: 'placed', street: road.pts });
   const rail = town.ways.find(w => w.kind === 'rail')!;
   const platform = town.ways.find(w => w.sub === 'platform')!;
   const p = rail.pts, [ax, ay, bx, by] = platform.pts;
