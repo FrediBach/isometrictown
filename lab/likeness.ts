@@ -11,6 +11,7 @@ import { imageScene, plausibility, type Picture, type Scene } from '../src/image
 import type { StationAttempt } from '../src/image-rail';
 import { centre } from '../src/image-check';
 import { toRing } from '../src/geo';
+import type { ImageMask } from '../src/image-masks';
 import { activePins } from '../src/image-pins';
 import { TARGET_CELL } from '../src/image-read';
 import { blur, coverage, LABELS, likeness, oklab, toGamma, type Label, type Likeness } from '../src/image-tone';
@@ -24,13 +25,17 @@ import { PALETTES } from '../src/palettes';
 import { plan, toSvg } from '../src/plot';
 import { render } from '../src/render';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings';
+import { IMAGE_CASES } from '../test/support/image-cases';
 import { fixturePicture, PICTURES as synthetic } from '../test/support/pictures';
+import { zoningMasks } from '../test/support/zoning-masks';
 import { measure, type SheetStats } from './metrics';
 
 export const PICTURES: Record<string, () => Picture> = { ...synthetic, astronaut: () => fixturePicture('astronaut'), logo: () => fixturePicture('logo') };
 export const SCALES = [1000, 2500, 5000, 8000];
+/** The reference drawings and their individual camera, crop, style and scale. */
+export const REFERENCE = new Map(IMAGE_CASES.map(c => [c.id, c.set]));
 
-export type LikenessOptions = { tuned?: boolean; likeness?: number; relief?: number; buildingDensity?: number; density?: number; hatching?: number; contours?: number; floorplans?: number; townBias?: number; water?: number; districtSize?: number; streetSpacing?: number; neighbours?: number; roundabouts?: number; amenities?: number; preserveSpace?: boolean; highlight?: number; pens?: string; sheet?: Settings['sheet']; detail?: number; penWidth?: number };
+export type LikenessOptions = { referenceCases?: boolean; maskSeed?: number; tuned?: boolean; likeness?: number; relief?: number; buildingDensity?: number; density?: number; hatching?: number; contours?: number; floorplans?: number; townBias?: number; water?: number; districtSize?: number; streetSpacing?: number; neighbours?: number; roundabouts?: number; amenities?: number; preserveSpace?: boolean; highlight?: number; pens?: string; sheet?: Settings['sheet']; detail?: number; penWidth?: number };
 /** An RGB image, 8 bits a channel, for writing out. */
 export type Rgb = { w: number; h: number; data: Uint8Array };
 export type LikenessResult = {
@@ -52,6 +57,8 @@ export type LikenessResult = {
   edges: Rgb;
   /** The land plan as it lands on the sheet, a colour per label. */
   zones: Rgb;
+  /** Requested masks, with the share of each exposed interior that received its zone. */
+  maskCoverage?: { mask: ImageMask; cells: number; matched: number }[];
   /** Share of the ground in each label. */
   shares: Partial<Record<Label, number>>;
   /** How typical the land plan's borders are of real towns, nats per border (higher is more typical). */
@@ -88,37 +95,35 @@ export type LikenessResult = {
 
 
 /** The settings a case is drawn with: the app's defaults in image mode, as on first switching to it, at this scale. */
-export function caseSettings(pic: Picture, scale: number, o: LikenessOptions = {}): Settings {
+export function caseSettings(pic: Picture, scale: number, o: LikenessOptions = {}, defaults: Settings = { ...DEFAULT_SETTINGS, tilt: 40, power: false, sheet: 'a3' }): Settings {
   const pens = o.pens ? PALETTES.find((p) => p.name.toLowerCase() === o.pens!.toLowerCase())?.pens : undefined;
   if (o.pens && !pens) throw new Error(`No palette "${o.pens}". Try: ${PALETTES.map((p) => p.name.toLowerCase()).join(', ')}`);
   return {
-    ...structuredClone(DEFAULT_SETTINGS),
+    ...structuredClone(defaults),
     source: 'image',
     image: pic.id,
     imageName: pic.name,
     scale,
-    tilt: 40,
-    power: false,
-    sheet: o.sheet ?? 'a3',
-    likeness: o.likeness ?? DEFAULT_SETTINGS.likeness,
-    imageRelief: o.relief ?? DEFAULT_SETTINGS.imageRelief,
-    buildingDensity: o.buildingDensity ?? DEFAULT_SETTINGS.buildingDensity,
-    imageDensity: o.density ?? DEFAULT_SETTINGS.imageDensity,
-    imageHatching: o.hatching ?? DEFAULT_SETTINGS.imageHatching,
-    imageFloorplans: o.floorplans ?? DEFAULT_SETTINGS.imageFloorplans,
-    imageTownBias: o.townBias ?? DEFAULT_SETTINGS.imageTownBias,
-    imageDistrictSize: o.districtSize ?? DEFAULT_SETTINGS.imageDistrictSize,
-    imageWater: o.water ?? DEFAULT_SETTINGS.imageWater,
-    imageStreetSpacing: o.streetSpacing ?? DEFAULT_SETTINGS.imageStreetSpacing,
-    imageNeighbours: o.neighbours ?? DEFAULT_SETTINGS.imageNeighbours,
-    imageRoundabouts: o.roundabouts ?? DEFAULT_SETTINGS.imageRoundabouts,
-    imageAmenities: o.amenities ?? DEFAULT_SETTINGS.imageAmenities,
-    imageContours: o.contours ?? DEFAULT_SETTINGS.imageContours,
-    imagePreserveSpace: o.preserveSpace ?? DEFAULT_SETTINGS.imagePreserveSpace,
-    imageHighlight: o.highlight ?? DEFAULT_SETTINGS.imageHighlight,
-    detail: o.detail ?? DEFAULT_SETTINGS.detail,
-    penWidth: o.penWidth ?? DEFAULT_SETTINGS.penWidth,
-    pens: pens ? [...pens] : [...DEFAULT_SETTINGS.pens],
+    sheet: o.sheet ?? defaults.sheet,
+    likeness: o.likeness ?? defaults.likeness,
+    imageRelief: o.relief ?? defaults.imageRelief,
+    buildingDensity: o.buildingDensity ?? defaults.buildingDensity,
+    imageDensity: o.density ?? defaults.imageDensity,
+    imageHatching: o.hatching ?? defaults.imageHatching,
+    imageFloorplans: o.floorplans ?? defaults.imageFloorplans,
+    imageTownBias: o.townBias ?? defaults.imageTownBias,
+    imageDistrictSize: o.districtSize ?? defaults.imageDistrictSize,
+    imageWater: o.water ?? defaults.imageWater,
+    imageStreetSpacing: o.streetSpacing ?? defaults.imageStreetSpacing,
+    imageNeighbours: o.neighbours ?? defaults.imageNeighbours,
+    imageRoundabouts: o.roundabouts ?? defaults.imageRoundabouts,
+    imageAmenities: o.amenities ?? defaults.imageAmenities,
+    imageContours: o.contours ?? defaults.imageContours,
+    imagePreserveSpace: o.preserveSpace ?? defaults.imagePreserveSpace,
+    imageHighlight: o.highlight ?? defaults.imageHighlight,
+    detail: o.detail ?? defaults.detail,
+    penWidth: o.penWidth ?? defaults.penWidth,
+    pens: pens ? [...pens] : [...defaults.pens],
   };
 }
 
@@ -132,7 +137,8 @@ function rgb(planes: Float32Array[], w: number, h: number): Rgb {
 /** Draw one picture at one scale and score it. */
 export function runCase(name: string, scale: number, o: LikenessOptions = {}): LikenessResult {
   const pic = PICTURES[name]();
-  const set = caseSettings(pic, scale, o);
+  const set = caseSettings(pic, scale, o, o.referenceCases ? REFERENCE.get(name) : undefined);
+  if (o.maskSeed !== undefined) set.imageMasks = zoningMasks(name, o.maskSeed, pic.w, pic.h);
   const marks: [string, number][] = [];
   const t0 = performance.now();
   const scene = imageScene(pic, set, (note) => marks.push([note, performance.now()]), o.tuned);
@@ -142,7 +148,7 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
   const read = reading === undefined ? 0 : (zoning ?? streets ?? t1) - reading;
   const zoned = zoning === undefined ? 0 : (streets ?? t1) - zoning;
   const tally = new Map<string, number[][]>();
-  const drawing = render(scene.town, scene.set, scene.frame, scene.style, undefined, scene.region.left, tally, scene.target);
+  const drawing = render(scene.town, scene.set, scene.frame, scene.style, undefined, scene.region.left, tally, scene.target, scene.masks);
   const t2 = performance.now();
   const planned = plan(drawing.pens, scene.set);
   const svg = toSvg(planned.pens, scene.set, scene.cam.sheet);
@@ -160,12 +166,27 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
   }
   const edges: Rgb = { w: t.W, h: t.H, data: new Uint8Array(t.W * t.H * 3) };
   const zones: Rgb = { w: t.W, h: t.H, data: new Uint8Array(t.W * t.H * 3) };
+  const layers = scene.masks?.zones;
+  const maskCoverage = o.maskSeed === undefined ? undefined : set.imageMasks.map(mask => ({ mask, cells: 0, matched: 0 }));
   for (let i = 0; i < t.W * t.H; i++) {
     const g = Math.round(255 * (0.35 + 0.65 * t.tone[i]));
     edges.data.set(t.edge[i] > 0 ? [230, 40, 40] : t.ridge[i] > 0 ? [230, 200, 0] : t.ridge[i] < 0 ? [40, 80, 230] : [g, g, g], i * 3);
     const [gx, gy] = scene.cam.ground(t.x0 + ((i % t.W) + 0.5) * t.cell, t.y0 + (Math.floor(i / t.W) + 0.5) * t.cell);
     const l = labelAt(scene.zones, gx, gy);
     zones.data.set(l ? ZONES[l].colour : [255, 255, 255], i * 3);
+    if (layers && maskCoverage) {
+      // Read the topmost exposed interior. A feather crossing a lower mask obscures it too.
+      for (let k = layers.length - 1; k >= 0; k--) {
+        const weight = layers[k].weights[i];
+        if (weight <= 0.05) continue;
+        const sample = maskCoverage[k];
+        if (weight >= 0.95 * sample.mask.amount) {
+          sample.cells++;
+          if (l === sample.mask.zone) sample.matched++;
+        }
+        break;
+      }
+    }
   }
   const shares: Partial<Record<Label, number>> = {};
   for (const v of scene.zones.label) shares[LABELS[v]] = (shares[LABELS[v]] ?? 0) + 1 / scene.zones.label.length;
@@ -185,6 +206,7 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
     source,
     edges,
     zones,
+    maskCoverage,
     shares,
     realism: realism(scene.zones),
     features: imageFeatures(name, scene, pic, scored.views),

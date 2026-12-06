@@ -312,7 +312,7 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
     likenessAt: localOf(masks, cam, 'likeness'), roundaboutsAt: localOf(masks, cam, 'imageRoundabouts'),
     contours: masks?.field('imageContours') ?? undefined,
     pins: pinsAt(pins, 'layout'), reach: pinReach(set.scale),
-  }, parks);
+  }, parks, land.water);
   town.controls = st.controls;
   // Roundabout islands: nothing is laid on them, and the renderer plants them.
   const islands: Shape[] = st.roundabouts.map((o) => [{ pts: o.pts.slice(0, -2), seam: new Uint8Array(o.pts.length / 2 - 1) }]);

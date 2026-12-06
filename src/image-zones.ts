@@ -28,6 +28,8 @@ export type Zones = {
   H: number;
   /** Index into `LABELS` per cell. */
   label: Uint8Array;
+  /** The land use held by opaque zoning shapes, or −1 where the picture still has a say. */
+  held?: Int8Array;
   /** How densely built, planted or drawn, 0–1, within the label's range. */
   level: Float32Array;
   /** Share of pitched roofs, 0–1, for built labels. */
@@ -844,6 +846,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   }
 
   const out: Zones = { x0: bx0, y0: by0, cell, W, H, label: new Uint8Array(n), level: new Float32Array(n), warmth: new Float32Array(n), sp };
+  if (held) out.held = held;
   for (let c = 0; c < n; c++) {
     out.label[c] = label[sp[c]];
     out.level[c] = lv[sp[c]];
@@ -1048,11 +1051,14 @@ function nearby(label: Uint8Array, sp: Int32Array, area: Float32Array, W: number
   return out;
 }
 
-/** The label at a ground point, or null outside the plan. */
-export function labelAt(z: Zones, x: number, y: number): Label | null {
+/** The label at a ground point, optionally only where a zoning shape holds it. */
+export function labelAt(z: Zones, x: number, y: number, onlyHeld = false): Label | null {
   const i = Math.floor((x - z.x0) / z.cell);
   const j = Math.floor((y - z.y0) / z.cell);
-  return i < 0 || j < 0 || i >= z.W || j >= z.H ? null : LABELS[z.label[j * z.W + i]];
+  if (i < 0 || j < 0 || i >= z.W || j >= z.H) return null;
+  const c = j * z.W + i;
+  if (onlyHeld && z.held?.[c] !== z.label[c]) return null;
+  return LABELS[z.label[c]];
 }
 
 /** Middles of the largest masses of dense built superpixels (old town, blocks, towers) of at least `min` cells, in cells. */

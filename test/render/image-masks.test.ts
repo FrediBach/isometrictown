@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { imageScene, plausibility } from '@/image';
+import { RESIDENTIAL } from '@/image-amenities';
 import { inShape } from '@/image-check';
 import { fitImage, toSheet } from '@/image-fit';
 import { newPin } from '@/image-pins';
@@ -13,7 +14,9 @@ import { streetRules } from '@/image-streets';
 import { newMask, type ImageMask } from '@/image-masks';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
 import { drawImage } from '../support/draw';
+import { IMAGE_CASES } from '../support/image-cases';
 import { PICTURES } from '../support/pictures';
+import { zoningMasks } from '../support/zoning-masks';
 
 const pic = PICTURES.gradient();
 const base: Settings = { ...structuredClone(DEFAULT_SETTINGS), source: 'image', image: pic.id, imageName: pic.name, scale: 2500, tilt: 40, power: false, sheet: 'a4' };
@@ -86,6 +89,17 @@ describe('masks', () => {
     const spaced = imageScene(pic, { ...base, imageMasks: [{ ...mask, values: { ...mask.values, imageStreetSpacing: 0.5 } }] });
     expect(spaced.zones).toBe(zoned.zones);
     expect(spaced.streets.edges.length).not.toBe(zoned.streets.edges.length);
+  });
+
+  test('the industrial mask across the landscape terraces leaves its held lots for halls', () => {
+    const { id, picture, set } = IMAGE_CASES.find(c => c.id === 'landscape')!;
+    const pic = PICTURES[picture]();
+    const imageMasks = zoningMasks(id, 2, pic.w, pic.h);
+    const { town, zones } = imageScene(pic, { ...set, imageMasks });
+    const inside = town.tagged.filter(b => labelAt(zones, b.x, b.y, true) === 'works');
+    const halls = inside.filter(b => b.building === 'industrial' || b.building === 'warehouse');
+    expect(halls.length).toBeGreaterThan(0);
+    expect(inside.filter(b => RESIDENTIAL.has(b.building ?? ''))).toEqual([]);
   });
 
   test('a zoning polygon holds its narrow arm, leaves its hollow open and yields to a ground pin', () => {

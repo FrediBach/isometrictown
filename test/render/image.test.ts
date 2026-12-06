@@ -6,39 +6,31 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import { plausibility } from '@/image';
+import { pointInRing, toRing } from '@/geo';
+import { imageScene, plausibility } from '@/image';
+import { inShape } from '@/image-check';
+import { fitImage } from '@/image-fit';
+import { sheetOutline } from '@/image-masks';
+import { streetRules } from '@/image-streets';
 import { predict } from '@/image-tune';
-import { DEFAULT_SETTINGS, type Settings } from '@/settings';
+import { labelAt } from '@/image-zones';
 import { sheetChecks } from '../support/checks';
 import { pinClock } from '../support/clock';
 import { drawImage, pretty, summary, type ImageSheet } from '../support/draw';
+import { IMAGE_CASES } from '../support/image-cases';
 import { PICTURES } from '../support/pictures';
+import { zoningMasks } from '../support/zoning-masks';
 
 pinClock();
 
 const OUT = path.resolve(import.meta.dirname, '../out');
 mkdirSync(OUT, { recursive: true });
 
-/** The settings on first switching to image mode, on A4, at the scale image mode starts at. */
-const at = (name: string, more: Partial<Settings> = {}): Settings => {
-  const pic = PICTURES[name]();
-  return { ...structuredClone(DEFAULT_SETTINGS), source: 'image', image: pic.id, imageName: pic.name, scale: 2500, tilt: 40, power: false, sheet: 'a4', ...more };
-};
-
 /**
  * Likeness floors (§18.2): each case's score as its golden was accepted at M5, less a little. A
  * change that makes a picture read worse fails here even when its golden is updated.
  */
 const FLOOR: Record<string, number> = { gradient: 0.649, disc: 0.42, bands: 0.393, stripes: 0.494, cross: 0.723, landscape: 0.651 };
-
-const CASES: { id: string; picture: string; what: string; set: Settings }[] = [
-  { id: 'gradient', picture: 'gradient', what: 'A ramp from light to dark', set: at('gradient') },
-  { id: 'disc', picture: 'disc', what: 'A dark disc on light, fitted with free ground beside it', set: at('disc', { imageFit: 'fit' }) },
-  { id: 'bands', picture: 'bands', what: 'Three bands of colour, in British style', set: at('bands', { style: 'british' }) },
-  { id: 'stripes', picture: 'stripes', what: 'Diagonal stripes, turned and seen from higher up', set: at('stripes', { bearing: 70, tilt: 50 }) },
-  { id: 'cross', picture: 'cross', what: 'A white cross on grey, one pen', set: at('cross', { mono: true }) },
-  { id: 'landscape', picture: 'landscape', what: 'A soft landscape at 1:5000, cropped off-centre', set: at('landscape', { scale: 5000, imageFocus: [0.7, 0.6] }) },
-];
 
 beforeAll(() => {
   vi.stubGlobal('fetch', (input: unknown) => {
@@ -52,7 +44,7 @@ afterAll(() => {
 const sheets = new Map<string, ImageSheet>();
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-describe.each(CASES)('image $id', ({ id, picture, what, set }) => {
+describe.each(IMAGE_CASES)('image $id', ({ id, picture, what, set }) => {
   let s: ImageSheet;
   beforeAll(() => {
     s = drawImage(set, PICTURES[picture]());
@@ -75,6 +67,51 @@ describe.each(CASES)('image $id', ({ id, picture, what, set }) => {
 
   test('lays out a plausible town (§11.4)', () => {
     expect(plausibility(s.scene.town)).toEqual([]);
+  });
+
+  test('seeded zoning masks change the plan and lay their districts on the ground', () => {
+    const pic = PICTURES[picture]();
+    const masks = zoningMasks(id, 1, pic.w, pic.h);
+    expect(zoningMasks(id, 1, pic.w, pic.h)).toEqual(masks);
+    expect(zoningMasks(id, 2, pic.w, pic.h).map(m => m.pts)).not.toEqual(masks.map(m => m.pts));
+    const scene = imageScene(pic, { ...set, imageMasks: masks });
+    const { cam, town } = scene;
+    expect(plausibility(town)).toEqual([]);
+    expect(streetRules(scene.streets)).toEqual([]);
+    const placed = fitImage(cam.rect, pic.w, pic.h, set.imageFit, set.imageFocus);
+    const outlines = masks.map(m => sheetOutline(m, placed, pic.w, pic.h));
+    // Stay a ground cell and a mask sample clear of either side of the feather.
+    const margins = masks.map(m => m.feather * Math.min(placed.w, placed.h) / 2 + scene.zones.cell * cam.s + 2);
+    const core = (i: number, sx: number, sy: number) => pointInRing(sx, sy, outlines[i]) && toRing(sx, sy, outlines[i]) > margins[i]
+      && outlines.slice(i + 1).every((p, j) => !pointInRing(sx, sy, p) && toRing(sx, sy, p) > margins[i + j + 1]);
+    const buildings = {
+      works: ['industrial', 'warehouse'], suburb: ['house'], rows: ['terrace'],
+      old: ['terrace', 'apartments'], blocks: ['apartments'], towers: ['apartments'],
+    };
+    const wanted = buildings[masks[0].zone as keyof typeof buildings];
+    expect(town.tagged.some(b => wanted.includes(b.building ?? '') && core(0, cam.sx(b.x, b.y), cam.sy(b.x, b.y, 0))), masks[0].zone).toBe(true);
+    const covers = (classes: string[]) => town.cover.filter(a => classes.includes(a.cls)).map(a => a.shape);
+    const ground = {
+      water: town.water, plaza: town.plazas, sand: covers(['beach']), meadow: covers(['meadow', 'scrub', 'wetland']),
+      field: covers(['farmland', 'orchard', 'vineyard']), park: town.green, wood: town.wood, allot: covers(['allotments']),
+    };
+    const open = ground[masks[1].zone as keyof typeof ground];
+    let changed = 0, foundGround = false;
+    for (const i of [0, 1]) {
+      let cells = 0, matches = 0;
+      for (let sy = cam.rect[1] + 2; sy < cam.rect[3]; sy += 4) for (let sx = cam.rect[0] + 2; sx < cam.rect[2]; sx += 4) {
+        if (!core(i, sx, sy)) continue;
+        const [x, y] = cam.ground(sx, sy);
+        cells++;
+        if (labelAt(scene.zones, x, y) === masks[i].zone) matches++;
+        if (labelAt(s.scene.zones, x, y) !== masks[i].zone) changed++;
+        if (i === 1 && !foundGround) foundGround = open.some(p => inShape(p, x, y));
+      }
+      expect(cells, masks[i].zone).toBeGreaterThan(0);
+      expect(matches, masks[i].zone).toBe(cells);
+    }
+    expect(changed).toBeGreaterThan(0);
+    expect(foundGround, masks[1].zone).toBe(true);
   });
 
   test('scores above its likeness floor', () => {

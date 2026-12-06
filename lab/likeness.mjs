@@ -9,6 +9,8 @@
  *   npm run likeness -- --images gradient,disc --scales 2500
  *   npm run likeness -- --name before                  keep a run under a name
  *   npm run likeness -- --name after --compare before  what changed, per picture and scale
+ *   npm run likeness -- --reference-cases              same pictures and settings as the render tests
+ *   npm run likeness -- --mask-seed 3                 reproducible zoning shapes on each picture
  *   npm run likeness -- --tuned                     experimental tuning before drawing
  *   npm run likeness -- --likeness 0.2                 another Likeness
  *   npm run likeness -- --relief 1                     full Height from image
@@ -44,6 +46,8 @@ const png = !flag('no-png');
 const compare = opt('compare', null);
 const numberOption = (name) => opt(name, null) === null ? undefined : Number(opt(name));
 const options = {
+  referenceCases: flag('reference-cases'),
+  maskSeed: numberOption('mask-seed'),
   tuned: flag('tuned'),
   likeness: numberOption('likeness'),
   relief: numberOption('relief'),
@@ -67,6 +71,8 @@ const options = {
   penWidth: numberOption('pen'),
 };
 
+if (flag('mask-seed') && !Number.isSafeInteger(options.maskSeed)) die('--mask-seed requires an integer.');
+
 // Image mode must never touch the network.
 globalThis.fetch = async (input) => {
   throw new Error(`Image mode fetched ${typeof input === 'string' ? input : input.url}`);
@@ -77,9 +83,10 @@ const runner = createServerModuleRunner(server.environments.ssr, { hmr: false })
 const lab = await runner.import(path.join(here, 'likeness.ts'));
 
 const pick = opt('images', null);
-const pictures = pick ? pick.split(',') : Object.keys(lab.PICTURES);
-for (const p of pictures) if (!lab.PICTURES[p]) die(`No picture "${p}". Try: ${Object.keys(lab.PICTURES).join(', ')}`);
-const scales = opt('scales', null)?.split(',').map(Number) ?? lab.SCALES;
+const available = options.referenceCases ? [...lab.REFERENCE.keys()] : Object.keys(lab.PICTURES);
+const pictures = pick ? pick.split(',') : available;
+for (const p of pictures) if (!available.includes(p)) die(`No picture "${p}". Try: ${available.join(', ')}`);
+const scales = opt('scales', null)?.split(',').map(Number) ?? (options.referenceCases ? undefined : lab.SCALES);
 
 function die(msg) {
   console.error(msg);
@@ -111,9 +118,9 @@ const report = { name, options, at: new Date().toISOString(), cases: [] };
 const fmt = (v, d = 0) => v.toLocaleString('en', { maximumFractionDigits: d, minimumFractionDigits: d });
 const pct = (v) => `${fmt(v * 100, 1)}%`;
 
-console.log(`Likeness lab "${name}": ${pictures.length} pictures × ${scales.length} scales\n`);
+console.log(`Likeness lab "${name}": ${pictures.length} pictures · ${scales ? scales.length + ' scales' : 'reference scales'}\n`);
 for (const picture of pictures) {
-  for (const scale of scales) {
+  for (const scale of scales ?? [lab.REFERENCE.get(picture).scale]) {
     const label = `${picture} 1:${scale}`.padEnd(22);
     try {
       const r = lab.runCase(picture, scale, options);
@@ -146,7 +153,7 @@ for (const picture of pictures) {
       const sites = Object.entries(r.sites).sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k} ${n}`);
       console.log(`${''.padEnd(22)} ${r.settlements.slice(0, 4).join(', ') || 'no settlements'}; ${sites.join(', ') || 'no amenities'}`);
       const { marks, ...stats } = r.stats;
-      report.cases.push({ picture, scale, file, schoolCount: r.schools.placed.length, turningAndCrossingHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.turningAndCrossingHomes ?? 0), 0), turningHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.turningHomes ?? 0), 0), crossingHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.crossingHomes ?? 0), 0), pavementHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.measuredHomes ?? 0), 0), streetHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.streets.measuredHomes ?? 0), 0), detourHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.streets.beyondRadiusHomes ?? 0), 0), homesWithFrontage: r.schools.placed.reduce((n, s) => n + (s.homeCells?.withFrontage ?? 0), 0), homesWithoutFrontage: r.schools.placed.reduce((n, s) => n + (s.homeCells?.withoutFrontage ?? 0), 0), unbuiltSchools: r.schools.unbuiltCatchments.length, farmyards: r.farms.placed.length, unmetFarms: r.farms.unmetTownFarms, station: r.stationAttempts.at(-1)?.reason ?? 'placed', rect: r.rect, likeness: l, ms, features: r.features, sites: r.sites, settlements: r.settlements, shares: r.shares, realism: r.realism, streets: r.streets, violations: r.violations, blocks: r.blocks, lots: r.lots, implausible: r.implausible, corr: r.corr, guard: r.guard, counts: r.counts, tone: stats.tone, solid: stats.solid, waste: stats.total.waste, minutes: stats.total.seconds / 60 });
+      report.cases.push({ picture, scale, file, maskCoverage: r.maskCoverage, schoolCount: r.schools.placed.length, turningAndCrossingHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.turningAndCrossingHomes ?? 0), 0), turningHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.turningHomes ?? 0), 0), crossingHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.crossingHomes ?? 0), 0), pavementHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.pavement.measuredHomes ?? 0), 0), streetHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.streets.measuredHomes ?? 0), 0), detourHomes: r.schools.placed.reduce((n, s) => n + (s.homeCells?.streets.beyondRadiusHomes ?? 0), 0), homesWithFrontage: r.schools.placed.reduce((n, s) => n + (s.homeCells?.withFrontage ?? 0), 0), homesWithoutFrontage: r.schools.placed.reduce((n, s) => n + (s.homeCells?.withoutFrontage ?? 0), 0), unbuiltSchools: r.schools.unbuiltCatchments.length, farmyards: r.farms.placed.length, unmetFarms: r.farms.unmetTownFarms, station: r.stationAttempts.at(-1)?.reason ?? 'placed', rect: r.rect, likeness: l, ms, features: r.features, sites: r.sites, settlements: r.settlements, shares: r.shares, realism: r.realism, streets: r.streets, violations: r.violations, blocks: r.blocks, lots: r.lots, implausible: r.implausible, corr: r.corr, guard: r.guard, counts: r.counts, tone: stats.tone, solid: stats.solid, waste: stats.total.waste, minutes: stats.total.seconds / 60 });
     } catch (e) {
       console.log(`${label} failed: ${e instanceof Error ? e.stack : e}`);
       report.cases.push({ picture, scale, error: String(e) });
@@ -220,6 +227,11 @@ function html(r, withPng) {
       }
       const l = c.likeness;
       body += `<h3>1:${c.scale} <small>likeness ${fmt(l.score * 100, 1)} · ΔE ${fmt(l.dE[0], 3)} / ${fmt(l.dE[1], 3)} · SSIM ${fmt(l.ssim, 3)} · tone ${pct(c.tone)} · waste ${pct(c.waste)} · ${fmt(c.counts.buildings)} buildings · ${c.streets} streets${c.violations.length ? ` · <span class="bad">${c.violations.length} street rules broken</span>` : ''}${c.implausible?.length ? ` · <span class="bad">${c.implausible.join('; ')}</span>` : ''} · ${fmt(c.minutes, 0)} min to plot · ${c.ms.total} ms</small></h3>`;
+      if (c.maskCoverage) {
+        const samples = c.maskCoverage.map(({ mask, cells, matched }) =>
+          `${esc(mask.zone)} (${esc(mask.shape)}, amount ${pct(mask.amount)}): ${cells ? pct(matched / cells) : 'no exposed interior'}`);
+        body += `<p>Requested zone in each mask’s exposed interior: ${samples.join(' · ')}</p>`;
+      }
       body += `<p><a href="${c.file}-station.json">Station placement</a> · ${c.station === 'placed' ? `<a href="${c.file}-station.svg">Walk from street to hall via platform</a>` : esc(c.station)}</p>`;
       body += `<p><a href="${c.file}-farms.json">Independent farmyards</a> · ${c.farmyards ? `<a href="${c.file}-farms.svg">${c.farmyards} yard-to-lane gap${c.farmyards === 1 ? '' : 's'}</a>` : 'none placed'} · ${c.unmetFarms} unmet town requests</p>`;
       body += `<p><a href="${c.file}-schools.json">School placements and home catchments</a> · ${c.schoolCount ? `<a href="${c.file}-schools.svg">School grounds</a> (blue entrance and approach, green gate and pitch, red crossing added) · <a href="${c.file}-school-homes.svg">Home frontages</a> (green dots at frontages, beige cells without a matched residence, blue school and longest measured street leg, orange longest pavement walk, red dot at its crossing)` : 'none placed'} · ${c.unbuiltSchools} catchments without a built school · assigned homes in cells with a residential frontage: ${Math.round(c.homesWithFrontage)} · without: ${Math.round(c.homesWithoutFrontage)} · with measured street legs: ${Math.round(c.streetHomes)} (beyond catchment radius: ${Math.round(c.detourHomes)}) · homes with a measured pavement walk: ${Math.round(c.pavementHomes)} (using a marked crossing: ${Math.round(c.crossingHomes)}, turning at a junction: ${Math.round(c.turningHomes)}, doing both: ${Math.round(c.turningAndCrossingHomes)})</p>`;

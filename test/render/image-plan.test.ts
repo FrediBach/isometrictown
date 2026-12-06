@@ -6,7 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { Camera } from '@/camera';
 import { classify } from '@/classify';
 import { drawnAs, imageRegion, imageScene, planOf, plausibility, type Scene } from '@/image';
-import { centre, meet } from '@/image-check';
+import { centre, inShape, meet } from '@/image-check';
 import { fitImage, toImage } from '@/image-fit';
 import { readImage } from '@/image-read';
 import { streetRules } from '@/image-streets';
@@ -15,7 +15,9 @@ import { labelAt, WORKS_SHARE, zone } from '@/image-zones';
 import { reachHeight } from '@/render';
 import { STYLES } from '@/styles';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
+import { IMAGE_CASES } from '../support/image-cases';
 import { paint, PICTURES } from '../support/pictures';
+import { zoningMasks } from '../support/zoning-masks';
 
 describe('the town', () => {
   const pic = PICTURES.landscape();
@@ -75,6 +77,23 @@ describe('the town', () => {
     expect(town.streams.length).toBeGreaterThan(0);
     expect(town.buildings.length).toBeGreaterThan(0);
     expect(plausibility(town)).toEqual([]);
+  });
+
+  test('a street beside a masked pond only gets a bridge where it crosses the drawn water', () => {
+    const picture = PICTURES.disc();
+    const { set } = IMAGE_CASES.find(c => c.id === 'disc')!;
+    const imageMasks = zoningMasks('disc', 3, picture.w, picture.h);
+    const { town } = imageScene(picture, { ...set, imageMasks });
+    expect(town.water.length).toBeGreaterThan(0);
+    for (const w of town.ways.filter(w => w.kind === 'road' && w.bridge)) {
+      let wet = false;
+      for (let i = 2; i < w.pts.length && !wet; i += 2) {
+        const x = w.pts[i - 2], y = w.pts[i - 1], dx = w.pts[i] - x, dy = w.pts[i + 1] - y;
+        const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
+        for (let j = 0; j <= steps && !wet; j++) wet = town.water.some(s => inShape(s, x + dx * j / steps, y + dy * j / steps));
+      }
+      expect(wet, `bridge at ${w.pts[0]}, ${w.pts[1]}`).toBe(true);
+    }
   });
 
   test('a river between dark letters keeps the far-bank letter built and connected by a bridge', () => {

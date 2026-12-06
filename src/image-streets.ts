@@ -12,7 +12,7 @@
  */
 import type { Camera } from './camera';
 import { pointInRing } from './geo';
-import { meet } from './image-check';
+import { meet, overlapsSite } from './image-check';
 import type { PlacedPin } from './image-pins';
 import type { Target } from './image-read';
 import { blur, BUILT, LABELS, type Label } from './image-tone';
@@ -254,7 +254,7 @@ export type Streets = { ways: Way[]; paths: Way[]; graph: Graph; circles: Shape[
   pinsMade: string[] };
 
 /** Lay out the streets over a land plan, following the target as `cam` sees it. */
-export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettings, parks: Shape[]): Streets {
+export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettings, parks: Shape[], waterShapes: Shape[]): Streets {
   const { W, H, cell } = z;
   const n = W * H;
   const likeness = Math.max(0, Math.min(1, set.likeness));
@@ -678,7 +678,7 @@ export function streets(z: Zones, target: Target, cam: Camera, set: StreetSettin
 
   // Thin dark bluish lines are streams and ditches.
   const streams = streamsOf((c) => ridge[c] < 0 && blue[c] === 1, z, 25);
-  const ways = waysOf(g, water, roundabouts);
+  const ways = waysOf(g, water, waterShapes, roundabouts);
   const zoneAt = (x: number, y: number) => {
     const at = labelAt(x, y);
     return at < 0 ? undefined : LABELS[at];
@@ -1572,7 +1572,7 @@ function rank(g: Graph, z: Zones, lanes: boolean): void {
  * The graph as ways: edges chained through plain bends into longer streets of one class, and
  * cut where they cross water, the crossings marked as bridges.
  */
-function waysOf(g: Graph, water: (x: number, y: number) => boolean, roundabouts: Roundabout[] = []): Way[] {
+function waysOf(g: Graph, water: (x: number, y: number) => boolean, waterShapes: Shape[], roundabouts: Roundabout[]): Way[] {
   const deg = degrees(g);
   // A roundabout goes in whole, as one closed way, so the renderer finds it and plants its island.
   const used = Uint8Array.from(g.edges, (e) => (e.ring ? 1 : 0));
@@ -1609,8 +1609,21 @@ function waysOf(g: Graph, water: (x: number, y: number) => boolean, roundabouts:
   });
   const ways: Way[] = roundabouts.map((o) => ({ pts: o.pts, kind: 'road', width: ROAD_WIDTH[o.cls] ?? ROAD_WIDTH.minor, cls: o.cls }));
   for (const c of chains) {
+    let previous: Way | undefined;
     for (const { pts, wet } of bankRuns(c.pts, water)) {
-      if (pts.length >= 4) ways.push({ pts, kind: 'road', width: ROAD_WIDTH[c.cls] ?? ROAD_WIDTH.minor, cls: c.cls, bridge: wet || undefined });
+      if (pts.length < 4) continue;
+      // A road following the bank can brush wet grid cells that the smoothed shore leaves dry.
+      let bridge = false;
+      for (let k = 2; wet && !bridge && k < pts.length; k += 2) {
+        const segment = pts.slice(k - 2, k + 2);
+        bridge = waterShapes.some(shape => overlapsSite(shape, segment));
+      }
+      if (!bridge && previous && !previous.bridge) {
+        for (let k = 2; k < pts.length; k++) previous.pts.push(pts[k]);
+      } else {
+        previous = { pts, kind: 'road', width: ROAD_WIDTH[c.cls] ?? ROAD_WIDTH.minor, cls: c.cls, bridge: bridge || undefined };
+        ways.push(previous);
+      }
     }
   }
   return ways;

@@ -8,7 +8,7 @@
 import { nearestOn, pointInRing, ringArea, toRing } from './geo';
 import { apart, civicSites, leftOut, parishChurch, RESIDENTIAL, siteGround, streetView } from './image-amenities';
 import { CORNER, frontage, lotDepth, lotRing, merge, Occupancy, onLot, pavementOf, ROWS, strip, type Block, type Lot, type Vary } from './image-blocks';
-import { centre, containsSite, Footprints, simpleFootprint, type Ground } from './image-check';
+import { centre, containsSite, Footprints, Index, ringsMeet, simpleFootprint, type Ground } from './image-check';
 import { footprintAtDensity, vacant, type PlotDensity } from './image-density';
 import { learntPlan, planFill, type FloorplanGuides } from './image-floorplans';
 import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
@@ -28,6 +28,8 @@ import { ROAD_WIDTH, type Area, type Building, type Poi, type Shape, type Tagged
 
 /** Buildings are laid out this far beyond the ground that can show, m; those beyond it are context only. */
 const MARGIN = 60;
+/** Open ground between neighbouring tower walls, m. */
+const TOWER_GAP = 20;
 /** The most buildings a town gets (§17). */
 export const MAX_BUILDINGS = 30000;
 /** Storeys of each built label at its lowest and highest level. */
@@ -250,7 +252,7 @@ function squareish(l: Lot): boolean {
 /** How much a pitched roof adds over the walls, as `classify()` reckons it, for a building this wide. */
 const allowance = (w: number, style: Style) => Math.min((w / 2) * Math.tan(((style.pitch[0] + style.pitch[1]) * Math.PI) / 360), 13) * 0.45;
 
-type Plan = { school?: Building['school']; ring: number[]; pool?: number[]; h: number; building: string; roof?: string; across?: boolean; poi?: Poi; deepen?: (more: number) => number[] };
+type Plan = { school?: Building['school']; ring: number[]; pool?: number[]; h: number; building: string; roof?: string; across?: boolean; poi?: Poi; tower?: boolean; deepen?: (more: number) => number[] };
 
 /** A building plot on a street the blocks don't reach. Its index follows the street walk, even where a plot is skipped. */
 export type FrontageLot = { ring: number[]; label: Label; level: number; warmth: number; way: number; side: number; index: number };
@@ -269,11 +271,18 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
   const likeness = Math.max(0, Math.min(1, set.likeness));
   const worship = style.id === 'arid' ? 'mosque' : style.id === 'eastAsian' ? 'temple' : 'church';
 
+  // A mixed block is cut to its majority's plot width. Leave conflicting frontage to the
+  // street planner so it can fit buildings to the land use painted here. Civic sites keep their lots.
+  const matchesMask = (lot: Lot, x: number, y: number) => {
+    if (!c.z.held || lot.use) return true;
+    const requested = labelAt(c.z, x, y, true);
+    return !requested || requested === lot.label || !BUILT.has(requested);
+  };
 
   // Lots in order: landmarks first, then block by block; each takes its ground or is dropped.
   const all: Lot[] = blocks.flatMap((b) => b.lots).filter((l) => {
     const [x, y] = centre(lotRing(l));
-    return inBox(x, y, MARGIN);
+    return inBox(x, y, MARGIN) && matchesMask(l, x, y);
   });
   all.sort((a, b) => (b.use ? 1 : 0) - (a.use ? 1 : 0));
   const kept = all.filter((l) => {
@@ -285,11 +294,33 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
   kept.sort((a, b) => a.block - b.block || a.side - b.side || a.index - b.index);
 
   const gardenPools = new Map<Building, number[]>();
-  const towers: [number, number, number][] = [];
+  const towers = new Map<number, number[]>();
+  const towerIndex = new Index();
+  const reserveTower = (i: number, ring: number[]) => {
+    towers.set(i, ring);
+    towerIndex.add(i, ring, TOWER_GAP);
+  };
+  const clearOfTowers = (ring: number[], own = -1) => {
+    for (const i of towerIndex.around(ring)) {
+      if (i === own) continue;
+      const other = towers.get(i)!;
+      if (ringsMeet(ring, other)) return false;
+      // For disjoint outlines the closest points include a corner of one of the two.
+      for (const [a, b] of [[ring, other], [other, ring]]) {
+        for (let k = 0; k < a.length; k += 2) if (toRing(a[k], a[k + 1], b) < TOWER_GAP) return false;
+      }
+    }
+    return true;
+  };
   const add = (p: Plan, lot?: Lot): boolean => {
     if (out.buildings.length >= MAX_BUILDINGS || !simpleFootprint(p.ring) || !c.ground.clear(p.ring) || laid.clash(p.ring)) return false;
-    laid.add(p.ring);
     const [cx, cy] = centre(p.ring);
+    if (lot && !matchesMask(lot, cx, cy)) return false;
+    if (p.tower) {
+      if (!clearOfTowers(p.ring)) return false;
+      reserveTower(out.buildings.length, p.ring);
+    }
+    laid.add(p.ring);
     const b: Building = { shape: [{ pts: p.ring, seam: new Uint8Array(p.ring.length / 2) }], h: p.h, min: 0 };
     if (!inBox(cx, cy, 0)) b.context = true;
     out.buildings.push(b);
@@ -329,7 +360,8 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
     if (c.density && plots && plans.length && !l.use) {
       const lot = lotRing(l);
       const [x, y] = centre(lot);
-      const densityPlot = { empty: vacant(c.density.change(x, y), x, y, vary), row: ROWS.has(l.label), fits: (ring: number[]) => within(ring, lot) };
+      const densityPlot = { empty: vacant(c.density.change(x, y), x, y, vary), row: ROWS.has(l.label),
+        fits: (ring: number[]) => within(ring, lot) && (!c.z.held || matchesMask(l, ...centre(ring))) };
       for (const p of plans) if (add(p, l)) plots[out.buildings.length - 1] = p.deepen ? { ...densityPlot, deepen: p.deepen } : densityPlot;
     } else for (const p of plans) add(p, l);
   }
@@ -495,10 +527,9 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
         const cx = A[0] + u[0] * (L / 2) + v[0] * (D / 2);
         const cy = A[1] + u[1] * (L / 2) + v[1] * (D / 2);
         const q = rect([cx - u[0] * (a / 2) - v[0] * (b / 2), cy - u[1] * (a / 2) - v[1] * (b / 2)], u, v, a, b);
-        const rad = Math.max(a, b) / 2;
-        if (within(q, ring) && towers.every(([x, y, r2]) => Math.hypot(x - cx, y - cy) >= r2 + rad + 20)) {
-          towers.push([cx, cy, rad]);
-          return [{ ring: shapedPlan(q, l.label, 'flat', r, c.mmPerMetre), h: st * style.floor, building: 'apartments', roof: 'flat' }];
+        if (within(q, ring)) {
+          const footprint = shapedPlan(q, l.label, 'flat', r, c.mmPerMetre);
+          if (clearOfTowers(footprint)) return [{ ring: footprint, h: st * style.floor, building: 'apartments', roof: 'flat', tower: true }];
         }
         a = b = 18;
       }
@@ -526,7 +557,8 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
       const b = buildings[i], tag = tagged[i];
       let ring = b.shape[0].pts;
       if (plot && tag.building !== 'shed') {
-        const fits = (p: number[]) => simpleFootprint(p) && plot.fits(p) && c.ground.clear(p) && !laid.clash(p, i, i) && !extensions.clash(p);
+        const tower = towers.has(i);
+        const fits = (p: number[]) => simpleFootprint(p) && plot.fits(p) && c.ground.clear(p) && !laid.clash(p, i, i) && !extensions.clash(p) && (!tower || clearOfTowers(p, i));
         const full = footprintAtDensity(ring, plot.row, c.density.full, fits, plot.deepen);
         if (full !== ring) {
           // Find the room each plot has at full strength first. A house with little room
@@ -544,6 +576,7 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
         }
         if (ring !== b.shape[0].pts) {
           b.shape[0].pts = ring;
+          if (tower) reserveTower(i, ring);
           [tag.x, tag.y] = centre(ring);
           if (!inBox(tag.x, tag.y, 0)) b.context = true;
           else delete b.context;
@@ -1626,7 +1659,7 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
             }
           }
           const pool = label === 'suburb' && r(14730) < 0.16 ? poolBehind(q, r) : undefined;
-          if (add({ ring: q, h, building, roof, pool: pool && free(pool, z.label[probe]) ? pool : undefined })) {
+          if (add({ ring: q, h, building, roof, tower: label === 'towers', pool: pool && free(pool, z.label[probe]) ? pool : undefined })) {
             if (RESIDENTIAL.has(building)) {
               const street = pointAt(s + lot / 2);
               const verge = w.width / 2 + pavementOf(w.cls);

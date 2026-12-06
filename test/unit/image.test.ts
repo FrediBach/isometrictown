@@ -26,7 +26,7 @@ import { bestRect } from '@/shape';
 import { STYLES } from '@/styles';
 import { empty, type Tagged, type Way } from '@/tiles';
 import { chaikin, contours, simplify, waterOf } from '@/image-water';
-import { pointInRing, ringArea } from '@/geo';
+import { pointInRing, ringArea, toRing } from '@/geo';
 import { toSvg } from '@/plot';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
 import { paint, PICTURES } from '../support/pictures';
@@ -531,6 +531,62 @@ describe('blocks and lots', () => {
     return { x0: -60, y0: -60, cell, W, H, label: new Uint8Array(W * H).fill(LABELS.indexOf(label)), level: new Float32Array(W * H).fill(0.5), warmth: new Float32Array(W * H).fill(0.5), sp: new Int32Array(W * H) };
   };
   const vary = (x: number, y: number, salt: number) => (Math.abs(Math.sin(x * 12.9898 + y * 78.233 + salt)) * 43758.5453) % 1;
+
+  test('a mixed block gives its painted industrial frontage to halls and keeps its housing beyond the mask', () => {
+    const set = { ...DEFAULT_SETTINGS, scale: 2500, tilt: 40 };
+    const cam = new Camera(set);
+    const town = empty();
+    const road: Way = { kind: 'road', cls: 'minor', width: 8, pts: [0, 0, 300, 0] };
+    town.ways.push(road);
+    const z = plan('works');
+    const held = new Int8Array(z.W * z.H).fill(-1);
+    for (let j = 0; j < z.H; j++)
+      for (let i = 0; i < z.W; i++)
+        if (z.x0 + (i + 0.5) * z.cell > 140) held[j * z.W + i] = LABELS.indexOf('works');
+    const lots: Lot[] = Array.from({ length: 30 }, (_, k) => ({
+      o: [10 * k, 8, 10 * k + 10, 8], i: [10 * k, 36, 10 * k + 10, 36], depth: 28,
+      block: 0, side: 0, index: k, label: 'rows', level: 0.5, warmth: 1,
+    }));
+    lots[29].use = 'school';
+    const block = { face: [], rim: [], court: null, label: 'rows' as const, level: 0.5, depth: 28, lots };
+    const occ = new Occupancy(-60, -60, 2, 480, 480);
+    occ.way(road);
+    const out = buildingsOf([block], {
+      set, cam, target: readImage(PICTURES.gradient(), set, cam.rect), z: { ...z, held }, style: STYLES.central,
+      box: [-60, -60, 420, 420], occ, ground: new Ground(town), laid: new Footprints(), vary,
+      plazas: [], parks: [], paths: [], ways: town.ways, cores: [], mmPerMetre: cam.s,
+    });
+    const front = out.tagged.filter(t => t.y > 0);
+    expect(front.some(t => t.x < 140 && t.building === 'terrace')).toBe(true);
+    expect(front.filter(t => t.x > 140 && t.building === 'terrace')).toHaveLength(0);
+    expect(front.some(t => t.x > 140 && (t.building === 'industrial' || t.building === 'warehouse'))).toBe(true);
+    expect(front.some(t => t.x > 140 && t.building === 'school')).toBe(true);
+  });
+
+  test.each([0, 1])('towers on neighbouring streets keep 20 m of open ground at density %i', (density) => {
+    const set = { ...DEFAULT_SETTINGS, scale: 2500, tilt: 40 };
+    const cam = new Camera(set);
+    const town = empty();
+    const occ = new Occupancy(-60, -60, 2, 480, 480);
+    for (const y of [0, 92, 202]) {
+      const road: Way = { kind: 'road', cls: 'minor', width: 8, pts: [0, y, 350, y] };
+      town.ways.push(road);
+      occ.way(road);
+    }
+    const out = buildingsOf([], {
+      set, cam, target: readImage(PICTURES.gradient(), set, cam.rect), z: plan('towers'), style: STYLES.central,
+      box: [-60, -60, 420, 420], occ, ground: new Ground(town), laid: new Footprints(), vary,
+      plazas: [], parks: [], paths: [], ways: town.ways, cores: [], mmPerMetre: cam.s,
+      density: density ? { change: () => density, full: () => density, amount: () => density } : undefined,
+    });
+    const rings = out.buildings.map(b => b.shape[0].pts);
+    expect(rings.length).toBeGreaterThan(5);
+    for (const [i, ring] of rings.entries())
+      for (const other of rings.slice(0, i))
+        for (const [a, b] of [[ring, other], [other, ring]])
+          for (let k = 0; k < a.length; k += 2)
+            expect(toRing(a[k], a[k + 1], b)).toBeGreaterThanOrEqual(20);
+  });
 
   test('a short industrial dead end fits a hall between the road and reserved ground', () => {
     const set = { ...DEFAULT_SETTINGS, scale: 2100, tilt: 40 };
