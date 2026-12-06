@@ -14,6 +14,7 @@ import { panelCount, panelOrigin, type Layout } from '../panels';
 import { DrawingProgress } from './drawing-progress';
 import { MaskEditor, type MaskEditing } from './mask-editor';
 import { PinLayer, type PinEditing } from './pin-layer';
+import { PinLens } from './pin-lens';
 import { PlanLayer, PlanLegend } from './plan-layer';
 import { SiteLayer, type SiteMarkers } from './site-layer';
 import { PenDot } from './title-block';
@@ -233,6 +234,7 @@ export function Preview({ result, sheet, layout, zoom, pens, mono, status, onPic
         </div>
       </div>
       {plan && <PlanLegend plan={plan.plan} pointer={pointer} sites={plan.sites} />}
+      {pinning && !masking && <PinLens key={pinning.selected} pinning={pinning} drawing={drawing} pens={pens} mono={mono} />}
       <DrawingProgress status={status} />
     </div>
   );
