@@ -48,6 +48,8 @@ export type Info = {
   facade: Facade;
   /** Stable seed shared by a row of terraced houses, so they match. */
   seed: [number, number];
+  /** The seed it is made with: a seed pin's, its locked seed, or the drawing's. */
+  own?: number;
   /** True when the roof came from OSM tags rather than a guess. */
   tagged: boolean;
 };
@@ -390,6 +392,13 @@ export function classify(town: Town, style: Style, set: Settings, key: Key, pitc
     if (!cur || k[0] < cur[0] || (k[0] === cur[0] && k[1] < cur[1])) groupSeed.set(g, k);
   }
 
+  // A seed pin gives the building it stands on, with its terrace, a seed of its own.
+  const pinned = new Map<number, number>();
+  for (const s of town.seeds ?? []) {
+    const i = containing(s.x, s.y);
+    if (i >= 0) pinned.set(root(i), s.seed);
+  }
+
   const shareOf = (pitched: number) => Math.min(1, (style.pitchedShare * Math.max(0, pitched)) / 0.7);
   const everywhere = shareOf(set.pitched);
   for (let i = 0; i < N; i++) {
@@ -403,8 +412,8 @@ export function classify(town: Town, style: Style, set: Settings, key: Key, pitc
     const k = keys[i];
     const hasParty = partyNb[i].length > 0;
     const seed = hasParty ? groupSeed.get(root(i))! : k;
-    // A building, or a whole terrace, can carry its own seed, locked by clicking it.
-    const own = seedFor(set, seed);
+    // A building, or a whole terrace, can carry its own seed, pinned or locked by clicking it.
+    const own = pinned.get(root(i)) ?? seedFor(set, seed);
     const r = (salt: number) => hash(k[0], k[1], own, 100 + salt);
     const g = (salt: number) => hash(seed[0], seed[1], own, 200 + salt);
     // Rows share their roof shape and details only where that's the local habit.
@@ -565,6 +574,7 @@ export function classify(town: Town, style: Style, set: Settings, key: Key, pitc
       // Towers joined by party walls are one development: they share a window scheme.
       facade: chooseFacade(kind, t?.building, roof, H, style.id, kind === 'terrace' ? row : kind === 'tall' && hasParty ? g : r, office),
       seed,
+      own,
       tagged: !!tagRoof && !t?.from,
     };
   }

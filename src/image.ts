@@ -30,7 +30,7 @@ import { tune, type Prediction, type Seen } from './image-tune';
 import { fitImage, toImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
 import { DARKEST, readImage, remapTarget, targetGrid, toneAt, type Target } from './image-read';
-import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinKindId, type PinOutcomes, type PlacedPin, type TownSite } from './image-pins';
+import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, seedPoints, type PinKindId, type PinOutcomes, type PlacedPin, type TownSite } from './image-pins';
 import { amenityFactor, homesCell, homesOf, RANKS, realisedSchoolCatchments, townSites, type Catchment, type Homes } from './image-siting';
 import { cropOdds, fieldHints, SiteFit } from './image-cues';
 import { streets, tramRoute, type Graph } from './image-streets';
@@ -164,6 +164,7 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   if (tuned) {
     const experiment = imageBuild(layout, scene.target, drawn, cam, note, true, undefined, masks, pins);
     revealMonuments(experiment.town, layout.context, pins, drawn);
+    experiment.town.seeds = seedPoints(pins);
     return { ...scene, schoolCatchments: experiment.schoolCatchments, farms: experiment.farms, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, layout, drawn.scale, experiment.pinsMade) };
   }
   const buildKey = siteKey + keyOf(pic, drawn, BUILD_KEYS) + masksKey(drawn.imageMasks, BUILD_KEYS) + pinsKey(drawn.imagePins, 'build');
@@ -174,6 +175,7 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   const town = structuredClone(built.town);
   imageHeights(town, target, cam, drawn, layout.context, masks);
   revealMonuments(town, layout.context, pins, drawn);
+  town.seeds = seedPoints(pins);
   // The town's own sites, on the picture, beside the pins: those whose marks the drawing shows.
   const placed = fitImage(cam.rect, pic.w, pic.h, drawn.imageFit, drawn.imageFocus);
   const sites = townSites(town, pins, pinReach(drawn.scale), (x, y) => {
@@ -277,7 +279,7 @@ function frameVary(frame: Frame, seed: number): Vary {
   return (x, y, salt) => hash(Math.round(frame.mx0 + x / frame.k), Math.round(frame.my0 + y / frame.k), seed, salt);
 }
 
-export type Streetscape = { stationAttempts: StationAttempt[]; town: Town; graph: Graph; blocks: Block[]; occ: Occupancy; zones: Zones; vary: Vary; paths: Way[]; ways: Way[]; cores: [number, number][]; squares: number; homes: Homes; pinsMade: string[] };
+export type Streetscape = { stationAttempts: StationAttempt[]; town: Town; graph: Graph; blocks: Block[]; occ: Occupancy; zones: Zones; vary: Vary; /** The same variation under another seed, for what a seed pin stands on. */ reseed: (seed: number) => Vary; paths: Way[]; ways: Way[]; cores: [number, number][]; squares: number; homes: Homes; pinsMade: string[] };
 
 /** Lay out a land plan's ground, streets and blocks, and what stands among them regardless of sites: piers, the railway, rock. */
 export function streetLayout(zones: Zones, target: Target, set: Settings, cam: Camera, frame: Frame, box: [number, number, number, number], style: Style, note: (text: string) => void = () => {}, masks?: MaskField, pins?: PlacedPin[]): Streetscape {
@@ -341,7 +343,7 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
   const paths = [...st.paths, ...landings];
   // Compare rail alignments against the homes that would stand here without a railway.
   // Only draw up those footprints if the station search has a usable street frontage.
-  const context = (): BuildContext => ({ cam, target, z: zones, set, style, box, vary, occ: occ.clone(), ground: new Ground(town), laid: new Footprints(),
+  const context = (): BuildContext => ({ cam, target, z: zones, set, style, box, vary, reseed: (seed) => frameVary(frame, seed), occ: occ.clone(), ground: new Ground(town), laid: new Footprints(),
     plazas: town.plazas.slice(0, squares), parks, paths, ways: st.ways, cores: st.cores, mmPerMetre, pins, homes });
   const housing = () => buildingsOf(blocks, context()).buildings;
   // A station pin takes the village line's one station; where none has room, the town lays its own.
@@ -372,7 +374,7 @@ export function streetLayout(zones: Zones, target: Target, set: Settings, cam: C
     for (const w of tramStreets) w.streetTram = true;
   }
   pinsMade.push(...rockSites(town, land.cover.filter(a => a.cls === 'meadow'), cam, target, new Ground(town), occ, vary, pins, ROCK_RATE[style.id] ?? 1, pinReach(set.scale)));
-  return { stationAttempts, town, graph: st.graph, blocks, occ, zones, vary, paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade };
+  return { stationAttempts, town, graph: st.graph, blocks, occ, zones, vary, reseed: (seed) => frameVary(frame, seed), paths, ways: st.ways, cores: st.cores, squares, homes, pinsMade };
 }
 
 /**
@@ -405,7 +407,7 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   });
   const carParks = parkingSites(town, s.zones, occ, s.vary, pins?.length ? { pins, reach: pinReach(set.scale), cam } : undefined, amenity);
   const context: BuildContext = {
-    cam, target, z: s.zones, set, style, box, vary: s.vary, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
+    cam, target, z: s.zones, set, style, box, vary: s.vary, reseed: s.reseed, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
     parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, schoolCatchments: [], amenity, fit, graph: s.graph,
   };
   const monuments = landmarks(blocks, context, town);

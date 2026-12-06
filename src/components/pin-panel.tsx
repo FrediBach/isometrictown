@@ -1,11 +1,12 @@
 import { useId, useState } from 'react';
-import { ChevronDownIcon, EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react';
+import { ChevronDownIcon, EyeIcon, EyeOffIcon, ShuffleIcon, Trash2Icon } from 'lucide-react';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { ToggleKey } from '@/components/ui/toggle-key';
 import { cn } from '@/lib/utils';
 import { useSettings } from '../app/settings-context';
-import { isGround, pinName, PIN_GROUPS, PIN_KINDS, PIN_FEATHER_MAX, PIN_RADIUS, PINS_MAX, TOWN_SITE_KINDS, type ImagePin, type PinKindId, type PinOutcomes, type TownSite } from '../image-pins';
+import { useNativeChange } from '../app/use-native-change';
+import { isGround, pinName, PIN_GROUPS, PIN_KINDS, PIN_FEATHER_MAX, PIN_RADIUS, PINS_MAX, SEED_MAX, TOWN_SITE_KINDS, type ImagePin, type PinKindId, type PinOutcomes, type TownSite } from '../image-pins';
 import { Hint } from './fields';
 import { PIN_ICONS } from './pin-icons';
 
@@ -227,7 +228,46 @@ function PinSettings({ pin, name, made, update, onDone }: PinSettingsProps) {
           <Dial label="Feather" value={pin.feather} min={0} max={PIN_FEATHER_MAX} display={`${Math.round((pin.feather / PIN_FEATHER_MAX) * 100)}%`} hint="A soft edge across the circle. Inside it the ground is held; across it the hold fades, and the picture shapes the edge." onChange={(feather) => update({ ...pin, feather }, true)} />
         </>
       )}
+      {pin.kind === 'seed' && <SeedField seed={pin.seed ?? 1} onChange={(seed) => update({ ...pin, seed })} />}
       <Hint className="mt-0">Click the drawing or drag the symbol to move the pin. The arrow keys nudge it. Press Done to finish.</Hint>
+    </div>
+  );
+}
+
+/** A seed pin's number, typed in or shuffled. */
+function SeedField({ seed, onChange }: { seed: number; onChange: (seed: number) => void }) {
+  const [draft, setDraft] = useState(String(seed));
+  const apply = (v: number) => {
+    setDraft(String(v));
+    onChange(v);
+  };
+  const input = useNativeChange<HTMLInputElement>((el) => {
+    const v = Math.round(Number(el.value));
+    apply(Number.isFinite(v) && v > 0 ? Math.min(SEED_MAX, v) : 1);
+  });
+  return (
+    <div className="mb-2.5 flex h-9 items-stretch overflow-hidden rounded-md border border-input bg-card focus-within:border-foreground/40 focus-within:ring-3 focus-within:ring-ring/30">
+      <span className="micro self-center pl-3">No.</span>
+      <input
+        ref={input}
+        type="number"
+        min={1}
+        max={SEED_MAX}
+        step={1}
+        aria-label="Pin seed"
+        className="readout min-w-0 flex-1 bg-transparent px-2 text-[14px] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      />
+      <button
+        type="button"
+        onClick={() => apply(1 + Math.floor(Math.random() * SEED_MAX))}
+        className="m-1 flex items-center gap-1.5 rounded-[4px] border border-input bg-background px-2.5 text-[13px] font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <ShuffleIcon className="size-3.5" />
+        Shuffle
+      </button>
     </div>
   );
 }

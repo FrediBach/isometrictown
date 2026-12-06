@@ -138,6 +138,8 @@ export type Town = {
   airports: Airport[];
   /** Trees with a place of their own, as image mode plants them. Always empty from map tiles. */
   trees: { x: number; y: number; r: number; h: number; conifer: boolean }[];
+  /** Seeds pinned by hand in image mode: the building standing on each point, and its terrace, is made with that seed. */
+  seeds?: { x: number; y: number; seed: number }[];
   /** Traffic signals and pedestrian crossings as image mode places them; null from map tiles, whose markings the renderer infers. */
   controls: Controls | null;
   /**

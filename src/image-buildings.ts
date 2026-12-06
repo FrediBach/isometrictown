@@ -77,7 +77,7 @@ const SCHOOL_SPACING = 700;
 
 /** What the buildings come to: footprints with their evidence, points of interest, and land use for schools and pitches. */
 export type Built = { buildings: Building[]; tagged: Tagged[]; pois: Poi[]; landuse: Area[]; pools: Shape[]; /** Ids of pins put up while building. */ pinsMade?: string[] };
-export type BuildContext = { cam: Camera; target: Target; z: Zones; set: Settings; style: Style; box: number[]; vary: Vary; occ: Occupancy; ground: Ground; laid: Footprints; plazas: Shape[]; parks: Shape[]; paths: Way[]; ways: Way[]; cores: [number, number][]; mmPerMetre: number; density?: PlotDensity; guides?: FloorplanGuides;
+export type BuildContext = { cam: Camera; target: Target; z: Zones; set: Settings; style: Style; box: number[]; vary: Vary; /** The same variation under another seed, for what a seed pin stands on. */ reseed?: (seed: number) => Vary; occ: Occupancy; ground: Ground; laid: Footprints; plazas: Shape[]; parks: Shape[]; paths: Way[]; ways: Way[]; cores: [number, number][]; mmPerMetre: number; density?: PlotDensity; guides?: FloorplanGuides;
   /** Things pinned by hand on the picture. */
   pins?: PlacedPin[];
   /** Who lives where, and the settlements they make (§3.2 of docs/plans/image-auto-placement.md). */
@@ -261,6 +261,28 @@ type FrontageOptions = { record?: FrontageLot[]; tuned?: ReadonlyMap<number, Fro
 
 type DensityPlot = { empty: boolean; row: boolean; fits: (ring: number[]) => boolean; record?: FrontageLot; deepen?: (more: number) => number[] };
 
+/** The seed pins a build reads. */
+const seedPins = (c: BuildContext) => pinsAt(c.pins, 'build').filter((p) => p.kind === 'seed');
+
+/** The last seed pin standing on a plot, if any. */
+function seedOn(seeds: readonly PlacedPin[], inside: (x: number, y: number) => boolean): PlacedPin | undefined {
+  let pin: PlacedPin | undefined;
+  for (const p of seeds) if (inside(p.x, p.y)) pin = p;
+  return pin;
+}
+
+/** The variation for a plot: under a seed pin, the pin's own; otherwise the drawing's. */
+function varyOn(c: BuildContext, pin: PlacedPin | undefined): Vary {
+  if (!pin) return c.vary;
+  const own = pin.seed ?? 1;
+  return c.reseed?.(own) ?? ((x, y, salt) => hash(Math.round(x), Math.round(y), own, salt));
+}
+
+/** Note a seed pin as made once a building stands on the plot it rolled. */
+function seeded(out: Built, pin: PlacedPin | undefined): void {
+  if (pin && !out.pinsMade?.includes(pin.id)) (out.pinsMade ??= []).push(pin.id);
+}
+
 /** Lay out the buildings on the blocks' lots, then along the streets the blocks don't reach. */
 export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: FrontageOptions): Built {
   const { set, style, vary, occ, laid } = c;
@@ -344,6 +366,9 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
     return true;
   };
 
+  // A seed pin on a lot lays it out with its own seed: the same choices, rolled anew.
+  const seeds = seedPins(c);
+
   // Storeys along each street side, kept smooth: neighbours differ by one at full realism, three at full likeness.
   const step = Math.round(1 + 2 * likeness);
   let prev: Lot | null = null;
@@ -351,28 +376,33 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
   for (const l of kept) {
     const [lo, hi] = STOREYS[l.label] ?? [1, 2];
     const [fx, fy] = [l.o[0], l.o[1]];
-    let st = Math.max(lo, Math.min(hi, Math.round(lo + (hi - lo) * l.level + (vary(fx, fy, 14042) - 0.5) * 0.9)));
+    const pin = seeds.length ? seedOn(seeds, (x, y) => pointInRing(x, y, lotRing(l))) : undefined;
+    const lv = varyOn(c, pin);
+    let st = Math.max(lo, Math.min(hi, Math.round(lo + (hi - lo) * l.level + (lv(fx, fy, 14042) - 0.5) * 0.9)));
     const next = prev && prev.block === l.block && prev.side === l.side && l.index === prev.index + 1;
     if (next && !l.use && !prev!.use) st = Math.max(prevSt - step, Math.min(prevSt + step, st));
     prev = l;
     prevSt = st;
-    const plans = footprints(l, st);
+    const plans = footprints(l, st, lv);
     if (c.density && plots && plans.length && !l.use) {
       const lot = lotRing(l);
       const [x, y] = centre(lot);
       const densityPlot = { empty: vacant(c.density.change(x, y), x, y, vary), row: ROWS.has(l.label),
         fits: (ring: number[]) => within(ring, lot) && (!c.z.held || matchesMask(l, ...centre(ring))) };
-      for (const p of plans) if (add(p, l)) plots[out.buildings.length - 1] = p.deepen ? { ...densityPlot, deepen: p.deepen } : densityPlot;
-    } else for (const p of plans) add(p, l);
+      for (const p of plans) if (add(p, l)) {
+        plots[out.buildings.length - 1] = p.deepen ? { ...densityPlot, deepen: p.deepen } : densityPlot;
+        seeded(out, pin);
+      }
+    } else for (const p of plans) if (add(p, l)) seeded(out, pin);
   }
 
   /** The footprints on one lot. */
-  function footprints(l: Lot, st: number): Plan[] {
+  function footprints(l: Lot, st: number, lv: Vary): Plan[] {
     const ring = lotRing(l);
     const D = lotDepth(l);
     const { A, u, v, L } = frontOf(l);
     const [mx, my] = centre(ring);
-    const r = (salt: number) => vary(mx, my, salt);
+    const r = (salt: number) => lv(mx, my, salt);
     // Rows keep one roof habit, building line and depth along a street side.
     const side = (salt: number) => hash(l.block, l.side, set.seed, salt);
     const at = (range: [number, number]) => range[0] + (range[1] - range[0]) * l.level;
@@ -1520,6 +1550,7 @@ const MIN_WORKSHOP_FRONT = 20;
  */
 function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, options?: FrontageOptions, plots?: (DensityPlot | undefined)[]): void {
   const { z, style, occ, vary } = c;
+  const seeds = seedPins(c);
   const zoneAt = (x: number, y: number) => {
     const i = Math.floor((x - z.x0) / z.cell);
     const j = Math.floor((y - z.y0) / z.cell);
@@ -1610,7 +1641,14 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
         const ny = cx0 * sideSign;
         const mx = (ax + bx) / 2;
         const my = (ay + by) / 2;
-        const r = (salt: number) => vary(mx, my, salt);
+        // A seed pin on the plot, between the street and the back of its deepest building, rolls it anew.
+        const reach = w.width / 2 + pavementOf(w.cls) + 1.3 * Math.max(...f.back) + Math.max(...f.depth) + 2;
+        const pin = seeds.length ? seedOn(seeds, (x, y) => {
+          const t = (x - ax) * cx0 + (y - ay) * cy0, o = (x - ax) * nx + (y - ay) * ny;
+          return t >= 0 && t <= chord && o >= 0 && o <= reach;
+        }) : undefined;
+        const pv = varyOn(c, pin);
+        const r = (salt: number) => pv(mx, my, salt);
         const depth = at(f.depth) + (row ? 2 * rowHash : 2 * r(14023));
         const back = w.width / 2 + pavementOf(w.cls) + at(f.back) * (row ? 1 : 0.7 + 0.6 * r(14024));
         let q: number[];
@@ -1660,6 +1698,7 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
           }
           const pool = label === 'suburb' && r(14730) < 0.16 ? poolBehind(q, r) : undefined;
           if (add({ ring: q, h, building, roof, tower: label === 'towers', pool: pool && free(pool, z.label[probe]) ? pool : undefined })) {
+            seeded(out, pin);
             if (RESIDENTIAL.has(building)) {
               const street = pointAt(s + lot / 2);
               const verge = w.width / 2 + pavementOf(w.cls);

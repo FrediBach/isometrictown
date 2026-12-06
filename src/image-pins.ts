@@ -21,8 +21,8 @@ export type PinStage = 'zone' | 'layout' | 'site' | 'build';
 /** What a kind of pin makes, the catalogue entry it stands for, and the stage that makes it. */
 export type PinKind = {
   label: string;
-  /** The catalogue entry this kind places, so the catalogue can offer it and count it. */
-  entry: string;
+  /** The catalogue entry this kind places, so the catalogue can offer it and count it. A seed pin places nothing of its own and has none. */
+  entry?: string;
   stage: PinStage;
   /** Ground kinds: the zone label the ground under the circle takes. */
   zone?: Label;
@@ -88,6 +88,7 @@ const kinds = {
   scrub: { label: 'Scrub', entry: 'scrub', stage: 'zone', zone: 'meadow', cover: 'scrub', note: 'The open ground under the circle grows low bushes.' },
   rock: { label: 'Rock and scree', entry: 'rock', stage: 'zone', zone: 'meadow', cover: 'rock', note: 'The circle exposes a patch of stone, drawn with boulders and scree.' },
   sand: { label: 'Sandy beach', entry: 'sand', stage: 'zone', zone: 'sand', cover: 'beach', note: 'The ground under the circle becomes a stretch of sand.' },
+  seed: { label: 'Seed', stage: 'build', note: 'Its own seed for whatever stands right under the pin: the lot is laid out anew with it, and the building on it takes it for its roof, details and fate. Other seeds leave it as it is.', hint: 'Move the pin onto a building or a built-up lot.' },
   allotments: { label: 'Allotments', entry: 'allotments', stage: 'zone', zone: 'allot', note: 'The ground under the circle becomes allotment gardens.' },
 } satisfies Record<string, PinKind>;
 /** Catalogue entries, placement stages and descriptions for every supported pin. */
@@ -101,6 +102,7 @@ export const PIN_GROUPS: { caption: string; kinds: PinKindId[] }[] = [
   { caption: 'Recreation', kinds: ['playground', 'football', 'tennis', 'basketball', 'track', 'pool', 'campsite'] },
   { caption: 'Work and transport', kinds: ['road', 'rail', 'station', 'harbour', 'ferry', 'airfield', 'chimney', 'quarry', 'farm'] },
   { caption: 'Ground', kinds: ['park', 'wood', 'water', 'sand', 'square', 'meadow', 'marsh', 'scrub', 'rock', 'field', 'orchard', 'vineyard', 'allotments'] },
+  { caption: 'Variation', kinds: ['seed'] },
 ];
 
 /** A pin on the picture. */
@@ -117,7 +119,12 @@ export type ImagePin = {
   feather: number;
   /** Left out of the drawing, but kept. */
   off: boolean;
+  /** Seed pins: the seed for what stands under the pin, 1–`SEED_MAX`. */
+  seed?: number;
 };
+
+/** The largest seed, as the Seed section takes it. */
+export const SEED_MAX = 99999;
 
 /** Most pins a drawing keeps. */
 export const PINS_MAX = 48;
@@ -191,7 +198,7 @@ export const activePins = (pins: readonly ImagePin[] | undefined) => (pins ?? []
  * metres), and its circle and soft edge on the sheet (mm). An edge pin stands on the edge of the
  * drawing nearest it, and `out` is the way out of the drawing there, as a unit vector on the ground.
  */
-export type PlacedPin = { id: string; kind: PinKindId; sx: number; sy: number; sr: number; sf: number; x: number; y: number; out?: [number, number] };
+export type PlacedPin = { id: string; kind: PinKindId; sx: number; sy: number; sr: number; sf: number; x: number; y: number; out?: [number, number]; seed?: number };
 
 /** The pins on the sheet and the ground, for a picture `w` × `h` pixels placed at `placed`. */
 export function placePins(pins: readonly ImagePin[] | undefined, cam: Pick<Camera, 'ground' | 'rect'>, placed: Placed, w: number, h: number): PlacedPin[] {
@@ -206,7 +213,7 @@ export function placePins(pins: readonly ImagePin[] | undefined, cam: Pick<Camer
       return { id: p.id, kind: p.kind, sx: e.sx, sy: e.sy, sr: 0, sf: 0, x, y, out: [(ox - x) / len, (oy - y) / len] };
     }
     const [x, y] = cam.ground(sx, sy);
-    return { id: p.id, kind: p.kind, sx, sy, sr: isGround(p.kind) ? p.r * short : 0, sf: isGround(p.kind) ? p.feather * short : 0, x, y };
+    return { id: p.id, kind: p.kind, sx, sy, sr: isGround(p.kind) ? p.r * short : 0, sf: isGround(p.kind) ? p.feather * short : 0, x, y, ...(p.kind === 'seed' ? { seed: p.seed ?? 1 } : {}) };
   });
 }
 
@@ -216,7 +223,7 @@ export const pinsAt = (pins: readonly PlacedPin[] | undefined, stage: PinStage) 
 /** A key for caching a stage: the pins it reads and where they stand, and nothing else. */
 export function pinsKey(pins: readonly ImagePin[] | undefined, stage: PinStage): string {
   // Point placements cache the ids that got a site. Ground outcomes are read from the finished land.
-  const out = activePins(pins).filter((p) => PIN_KINDS[p.kind].stage === stage).map((p) => [p.kind, p.x, p.y, ...(isGround(p.kind) ? [p.r, p.feather] : [p.id])]);
+  const out = activePins(pins).filter((p) => PIN_KINDS[p.kind].stage === stage).map((p) => [p.kind, p.x, p.y, ...(isGround(p.kind) ? [p.r, p.feather] : [p.id]), ...(p.kind === 'seed' ? [p.seed ?? 1] : [])]);
   return out.length ? JSON.stringify(out) : '';
 }
 
@@ -242,10 +249,15 @@ export function newPinId(pins: readonly ImagePin[]): string {
   return `p${n}`;
 }
 
-/** A new pin of a kind at a point of the picture, by default its middle. */
-export function newPin(kind: PinKindId, pins: readonly ImagePin[], x = 0.5, y = 0.5): ImagePin {
-  return { id: newPinId(pins), kind, x, y, r: PIN_RADIUS_NEW, feather: 0, off: false };
+/** A new pin of a kind at a point of the picture, by default its middle. A seed pin takes `seed`. */
+export function newPin(kind: PinKindId, pins: readonly ImagePin[], x = 0.5, y = 0.5, seed = 1): ImagePin {
+  const pin: ImagePin = { id: newPinId(pins), kind, x, y, r: PIN_RADIUS_NEW, feather: 0, off: false };
+  if (kind === 'seed') pin.seed = seed;
+  return pin;
 }
+
+/** The seed pins among the placed pins, as `Town.seeds` keeps them: a point on the ground and its seed. */
+export const seedPoints = (pins: readonly PlacedPin[] | undefined) => (pins ?? []).filter((p) => p.kind === 'seed').map((p) => ({ x: p.x, y: p.y, seed: p.seed ?? 1 }));
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -267,6 +279,7 @@ export function validPins(raw: unknown): ImagePin[] {
       r: finite(r.r) ? Math.max(PIN_RADIUS[0], Math.min(PIN_RADIUS[1], r.r)) : PIN_RADIUS_NEW,
       feather: finite(r.feather) ? Math.max(0, Math.min(PIN_FEATHER_MAX, r.feather)) : 0,
       off: r.off === true,
+      ...(kind === 'seed' ? { seed: finite(r.seed) ? Math.max(1, Math.min(SEED_MAX, Math.round(r.seed))) : 1 } : {}),
     });
   }
   return out;

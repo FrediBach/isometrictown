@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { activePins, edgePoint, edgeStart, newPin, onEdge, PIN_GROUPS, PIN_KIND_IDS, PIN_KINDS, PIN_RADIUS, pinsKey, placePins, validPins } from '@/image-pins';
 import { ENTRIES } from '@/catalogue';
+import { classify } from '@/classify';
+import { DEFAULT_SETTINGS } from '@/settings';
+import { STYLES } from '@/styles';
+import { empty, type Building } from '@/tiles';
 
 describe('pins', () => {
   test('every kind places a catalogue entry, and a ground kind names its zone', () => {
@@ -8,7 +12,8 @@ describe('pins', () => {
     expect(PIN_GROUPS.flatMap(g => g.kinds).sort()).toEqual([...PIN_KIND_IDS].sort());
     expect(validPins(PIN_KIND_IDS.map(k => newPin(k, []))).map(p => p.kind)).toEqual(PIN_KIND_IDS);
     for (const k of PIN_KIND_IDS) {
-      expect(ids.has(PIN_KINDS[k].entry)).toBe(true);
+      // Only the seed pin places nothing of its own.
+      expect(k === 'seed' || ids.has(PIN_KINDS[k].entry!)).toBe(true);
       expect(PIN_KINDS[k].stage === 'zone').toBe(!!PIN_KINDS[k].zone);
     }
   });
@@ -70,5 +75,38 @@ describe('edge pins', () => {
     const cam = { ground: (sx: number, sy: number): [number, number] => [sx * 10, -sy * 10], rect: rect as [number, number, number, number] };
     const [p] = placePins([{ ...newPin('road', []), x: 0.5, y: 0.9 }], cam, placed, 400, 200);
     expect(p).toMatchObject({ sx: 110, sy: 120, x: 1100, y: -1200, out: [0, -1] });
+  });
+});
+
+describe('seed pins', () => {
+  test('a seed pin keeps its seed through a link, and only a seed pin carries one', () => {
+    const [seed, church] = validPins([
+      { id: 's1', kind: 'seed', x: 0.4, y: 0.6, seed: 123456.7 },
+      { id: 'c1', kind: 'worship', x: 0.4, y: 0.6, seed: 9 },
+    ]);
+    expect(seed.seed).toBe(99999);
+    expect(church).not.toHaveProperty('seed');
+    expect(validPins([{ kind: 'seed', x: 0.5, y: 0.5 }])[0].seed).toBe(1);
+    expect(newPin('seed', [], 0.5, 0.5, 42).seed).toBe(42);
+    expect(newPin('park', [], 0.5, 0.5, 42)).not.toHaveProperty('seed');
+  });
+
+  test('a new seed redoes the buildings, and nothing else', () => {
+    const a = newPin('seed', [], 0.5, 0.5, 7);
+    expect(pinsKey([a], 'build')).not.toBe(pinsKey([{ ...a, seed: 8 }], 'build'));
+    expect(pinsKey([a], 'site')).toBe('');
+  });
+
+  test('the building under a seed pin is made with its seed, through shuffles of the drawing’s', () => {
+    const house = (x: number): Building => ({ shape: [{ pts: [x, 0, x + 10, 0, x + 10, 8, x, 8], seam: new Uint8Array(4) }], h: 7, min: 0 });
+    const own = (seed: number) => {
+      const town = empty();
+      town.buildings = [house(0), house(40)];
+      town.seeds = [{ x: 5, y: 4, seed: 777 }];
+      classify(town, STYLES.central, { ...DEFAULT_SETTINGS, seed }, (x, y) => [Math.round(x), Math.round(y)]);
+      return town.buildings.map((b) => b.info!.own);
+    };
+    expect(own(1)).toEqual([777, 1]);
+    expect(own(2)).toEqual([777, 2]);
   });
 });

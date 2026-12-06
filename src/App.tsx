@@ -14,7 +14,7 @@ import { TitleBlock } from './components/title-block';
 import { fitImage, type Placed } from './image-fit';
 import type { MaskEditing } from './components/mask-editor';
 import type { PinEditing } from './components/pin-layer';
-import { edgeStart, isEdge, newPin, PIN_KINDS, PINS_MAX, type PinKindId, type PinOutcomes, type TownSite } from './image-pins';
+import { edgeStart, isEdge, newPin, PIN_KINDS, PINS_MAX, SEED_MAX, type PinKindId, type PinOutcomes, type TownSite } from './image-pins';
 import { recolor } from './plot';
 import { layout, panelCount, panelName, panelSvg } from './panels';
 import type { Settings } from './settings';
@@ -309,7 +309,8 @@ export function App() {
       // A road or railway pin starts on the edge, across from the last one of its kind.
       const [x, y] = isEdge(kind) ? edgeStart(kind, set.imagePins, rect, placed, pic.w, pic.h)
         : [host?.x ?? ((left + right) / 2 - placed.x) / placed.w, host?.y ?? ((top + bottom) / 2 - placed.y) / placed.h];
-      const pin = newPin(kind, set.imagePins, x, y);
+      // A seed pin starts with a seed of its own, so it changes what it lands on straight away.
+      const pin = newPin(kind, set.imagePins, x, y, 1 + Math.floor(Math.random() * SEED_MAX));
       change('imagePins', [...set.imagePins, pin]);
       selectPin(pin.id);
       setCatalogueOpen(false);

@@ -555,7 +555,7 @@ function shopSide(info: Info | undefined): [number, number] | undefined {
 /** All the solids for one building: the building itself and anything on its roof. */
 export function building(B: Build, b: Building): Solid[] {
   const drawing = B.seed;
-  B.seed = seedFor(B.set, b.info?.seed);
+  B.seed = b.info?.own ?? seedFor(B.set, b.info?.seed);
   B.fate = B.fates?.get(b) ?? fateOf(B, b);
   try {
     const out = body(B, b);

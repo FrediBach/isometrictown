@@ -309,7 +309,7 @@ export function fateOf(B: Build, b: Building): Fate | undefined {
   const d = abandonAt(B, cx, cy);
   if (d <= 0) return undefined;
   const key = B.key(cx, cy);
-  const seed = seedFor(B.set, b.info?.seed);
+  const seed = b.info?.own ?? seedFor(B.set, b.info?.seed);
   // A terraced row mostly goes together: half of each house's own part is the row's.
   const row = b.info?.kind === 'terrace' ? b.info.seed : null;
   const own = row ? (hash(key[0], key[1], seed, 9861) + hash(row[0], row[1], seed, 9861)) / 2 : hash(key[0], key[1], seed, 9861);
