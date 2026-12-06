@@ -251,7 +251,12 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
     const b: Building = { shape: [{ pts: p.ring, seam: new Uint8Array(p.ring.length / 2) }], h: p.h, min: 0 };
     if (!inBox(cx, cy, 0)) b.context = true;
     out.buildings.push(b);
-    if (p.school) b.school = p.school;
+    if (p.school?.host === 'lot') {
+      b.school = p.school;
+      const { yard, pitch } = p.school;
+      out.landuse.push({ cls: 'school', shape: [{ pts: yard, seam: new Uint8Array(yard.length / 2) }] });
+      if (pitch) out.landuse.push({ cls: 'pitch', shape: [{ pts: pitch, seam: new Uint8Array(4) }] });
+    }
     if (p.pool) gardenPools.set(b, p.pool);
     out.tagged.push({ x: cx, y: cy, building: p.building, roof: p.roof, across: p.across, from: 'image' });
     if (p.poi) out.pois.push({ ...p.poi, x: cx, y: cy });
@@ -308,9 +313,7 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
         return [{ ring: q.ring, h: 13 + 4 * r(14044), building: worship }];
       }
       if (q && l.use === 'school') {
-        out.landuse.push({ shape: [{ pts: ring, seam: new Uint8Array(ring.length / 2) }], cls: 'school' });
         const pitch = pitchBy(q.ring, u, c);
-        if (pitch) out.landuse.push({ shape: [{ pts: pitch, seam: new Uint8Array(4) }], cls: 'pitch' });
         return [{ ring: q.ring, school: { host: 'lot', pinId: l.schoolPin ?? null, yard: ring, frontage: l.o, pitch }, h: (2 + Math.round(r(14045))) * style.floor, building: 'school', roof: 'flat' }];
       }
       if (q) return [{ ring: q.ring, h: (4 + Math.round(2 * r(14091))) * style.floor, building: 'hospital', roof: 'flat', poi: { x: 0, y: 0, cls: 'hospital', sub: 'hospital' } }];

@@ -4,7 +4,7 @@
  * one near enough a street or path to front it. Laying out uses `Ground` to refuse a footprint
  * that would break a rule; `plausibility()` checks a finished town against the same tests.
  */
-import { pointInRing, ringArea } from './geo';
+import { pointInRing, ringArea, toRing } from './geo';
 import type { Shape, Town, Way } from './tiles';
 
 /** A building stands at most this far from a street or path, m, to front it. */
@@ -371,6 +371,14 @@ export class Footprints {
   /** Whether a point is inside any footprint laid. */
   covers(x: number, y: number): boolean {
     return this.index.at(x, y).some((j) => pointInRing(x, y, this.rings[j]));
+  }
+  /** Whether a disc, such as the rounded end of a driveway, reaches an occupied footprint. */
+  touchesDisc(x: number, y: number, radius: number): boolean {
+    for (const j of this.index.around([x - radius, y - radius, x + radius, y + radius])) {
+      const ring = this.rings[j];
+      if (pointInRing(x, y, ring) || toRing(x, y, ring) <= radius) return true;
+    }
+    return false;
   }
   /** Whether any occupied outline touches, crosses or contains this ring, including narrow corner overlaps. */
   touches(ring: number[]): boolean {

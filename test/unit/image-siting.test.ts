@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { amenityFactor, choose, Coverage, homesOf, rankOf, settlementAt, settlementNear, Supply, type Catchment } from '@/image-siting';
+import { amenityFactor, choose, Coverage, homesOf, rankOf, realisedSchoolCatchments, settlementAt, settlementNear, Supply, type Catchment } from '@/image-siting';
 import { LABELS, type Label } from '@/image-tone';
 import type { Zones } from '@/image-zones';
 
@@ -95,6 +95,22 @@ test('a site serves the nearest homes first, up to as many as one serves', () =>
   // What it served lies round it, not spread over its whole reach.
   expect(cover.gain(200, 200, 25)).toBe(0);
   expect(cover.gain(50, 50, 25)).toBeGreaterThan(0);
+});
+
+test('an unbuilt school releases its homes to the next school in reach', () => {
+  const h = homesOf(plan(100, 100, () => 'suburb'));
+  const planned: Catchment[] = [];
+  const provisional = new Coverage(h, true, planned);
+  provisional.serve(190, 200, 1000, 1000);
+  provisional.serve(200, 200, 1000, 1000);
+  expect(planned[0].homes).toBeGreaterThan(0);
+  expect(planned[1].homes).toBe(0);
+  const yard = [180, 180, 220, 180, 220, 220, 180, 220];
+  const school = { host: 'lot' as const, yard, pinId: null, frontage: yard.slice(0, 4), pitch: null };
+  const actual = realisedSchoolCatchments(h, planned, [{ school, shape: [{ pts: yard, seam: new Uint8Array(4) }], h: 9, min: 0 }]);
+  expect(actual[0]).toMatchObject({ homes: 0, furthestHomeCell: null });
+  expect(actual[1].homes).toBeCloseTo(planned[0].homes);
+  expect(planned[1].homes).toBe(0);
 });
 
 test('choosing takes the best first, rechecks values as they fall, and lets ties go to the earlier candidate', () => {

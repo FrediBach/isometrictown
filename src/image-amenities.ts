@@ -26,6 +26,14 @@ export const apart = (d: number, f: number) => (f > 0 ? d / Math.sqrt(f) : Infin
 /** Whether the town leaves out one of the things it would provide in full, where it provides a share `f` of them; `roll` is that thing's own draw. */
 export const leftOut = (roll: number, f: number) => f < 1 && roll >= f;
 
+/** Check the local spacing at a candidate and again where its fitted site stands. */
+function roomFor(sites: readonly [number, number][], spacing: number, amount: Amount) {
+  return (x: number, y: number) => {
+    const radius = apart(spacing, amount(x, y));
+    return Number.isFinite(radius) && sites.every(([a, b]) => Math.hypot(x - a, y - b) >= radius);
+  };
+}
+
 /** Keep enough ground between sites of the same use. */
 function catchments() {
   const sites = new Map<string, [number, number][]>();
@@ -184,6 +192,7 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
     }
   }
 
+  const drivewayWidth = 4, aisleWidth = 5;
   const access = (w: Way) => w.kind === 'road' && !w.bridge && !w.streetTram && w.cls !== 'service';
   const made: string[] = [];
   const pins = placement?.pins.filter(p => p.kind === 'parking') ?? [];
@@ -196,14 +205,18 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
       label === 'works' || label === 'blocks' || label === 'rows' && w.cls !== 'minor';
     if (!allowed) return false;
     const yard = corners({ cx, cy, ux, uy, L: 24, w: 17 });
-    const driveway = corners({ cx: x + ux * entry / 2, cy: y + uy * entry / 2, ux, uy, L: entry, w: 4 });
+    const driveway = corners({ cx: x + ux * entry / 2, cy: y + uy * entry / 2, ux, uy, L: entry, w: drivewayWidth });
+    const ax = x + ux * entry, ay = y + uy * entry;
+    const ex = ax + ux * 24, ey = ay + uy * 24;
     if (chosen) {
       if (!onSheet(placement?.cam, yard) || !suitable?.(yard) || anchors?.avoid.touches(yard) || anchors?.avoid.touches(driveway)) return false;
+      // Ground tests roads to their full radius beyond each end of the centreline.
+      if (anchors && (anchors.avoid.touchesDisc(x, y, drivewayWidth / 2) || anchors.avoid.touchesDisc(ax, ay, aisleWidth / 2) ||
+        anchors.avoid.touchesDisc(ex, ey, aisleWidth / 2))) return false;
     } else if (![0, 2, 4, 6].every(k => labelAt(z, yard[k], yard[k + 1]) === label)) return false;
     if (!occ.allows(yard, 0) || paths.touches(yard) || paths.touches(driveway) || !spaced('parking', cx, cy, pin ? 0 : near ? 80 : apart(220, amenity(cx, cy)))) return false;
-    const ax = x + ux * entry, ay = y + uy * entry;
-    drives.push({ kind: 'road', cls: 'service', service: 'driveway', width: 4, pts: [x, y, ax, ay] },
-      { kind: 'road', cls: 'service', service: 'parking_aisle', width: 5, pts: [ax, ay, ax + ux * 24, ay + uy * 24], ...(pin && { parkingPin: pin.id }) });
+    drives.push({ kind: 'road', cls: 'service', service: 'driveway', width: drivewayWidth, pts: [x, y, ax, ay] },
+      { kind: 'road', cls: 'service', service: 'parking_aisle', width: aisleWidth, pts: [ax, ay, ex, ey], ...(pin && { parkingPin: pin.id }) });
     occ.fill([yard]);
     occ.fill([driveway]);
     town.landuse.push({ cls: 'parking', shape: [{ pts: yard, seam: new Uint8Array(4) }], ...(pin && { sitePin: pin.id }) });
@@ -432,11 +445,12 @@ function townCemeteries(town: Town, ctx: AmenityContext, blocks: readonly Block[
   const h = ctx.homes;
   if (!h) return;
   const amount = ctx.amenity ?? one;
-  const sites: [number, number][] = town.landuse.filter(a => a.cls === 'cemetery' && a.sitePin).map(a => centre(a.shape[0].pts));
+  const sites: [number, number][] = town.landuse.filter(a => a.cls === 'cemetery' && (a.sitePin || a.reserved)).map(a => centre(a.shape[0].pts));
   const churches = blocks.flatMap(b => b.lots.filter(l => l.use === 'church').map(l => centre(lotRing(l))));
   const fields = new Footprints();
   for (const f of ctx.fit?.fields(SITE_SIZE.football) ?? []) fields.add(fieldGround(f, ctx.vary));
-  const offFields = (q: number[]) => suitable(q) && !fields.touches(q);
+  const spaced = roomFor(sites, CEMETERY_SPACING, amount);
+  const fits = (q: number[]) => spaced(...centre(q)) && suitable(q) && !fields.touches(q);
   for (const s of [...h.settlements].sort((a, b) => b.seen - a.seen || a.id - b.id)) {
     const f = amount(...s.core);
     if (s.seen <= 0 || f <= 0 || s.rank < 1) continue;
@@ -455,10 +469,10 @@ function townCemeteries(town: Town, ctx: AmenityContext, blocks: readonly Block[
     // Smaller settlements have smaller burial grounds, off the playing fields the picture shows.
     const sizes = CEMETERY_SIZES.slice(s.rank >= 3 ? 0 : s.rank === 2 ? 1 : 2);
     let tries = 10;
-    choose(fitted(ctx, 'cemetery', rim, sizes[0]), ([x, y, v]) => (sites.some(([a, b]) => Math.hypot(a - x, b - y) < apart(CEMETERY_SPACING, f)) ? -1 : v), ([x, y]) => {
+    choose(fitted(ctx, 'cemetery', rim, sizes[0]), ([x, y, v]) => (spaced(x, y) ? v : -Infinity), ([x, y]) => {
       if (tries-- <= 0) return false;
       let q: number[] | undefined;
-      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind: 'cemetery' }, 80, grounds, offFields, size))) break;
+      for (const size of sizes) if ((q = findPinnedSite(town, ctx, { x, y, kind: 'cemetery' }, 80, grounds, fits, size))) break;
       if (!q) return false;
       addSite(town, 'cemetery', q, ...centre(q), undefined, true);
       grounds.add(q);
@@ -821,10 +835,13 @@ function townFuel(town: Town, ctx: AmenityContext, reserved: Footprints, rough: 
     });
   }
   const site = WAY_SITES.fuel;
+  const spaced = roomFor(stations, FUEL_SPACING, amount);
   let tries = 12;
-  choose(spots, ({ x, y, v }) => (stations.some(([a, b]) => Math.hypot(a - x, b - y) < apart(FUEL_SPACING, amount(x, y))) ? -1 : 1 + v), ({ x, y, w }) => {
+  choose(spots, ({ x, y, v }) => (spaced(x, y) ? 1 + v : -Infinity), ({ x, y, w }) => {
     if (tries-- <= 0) return false;
     for (const s of besidePin([w], { x, y }, 30, site.access, site.setback)) {
+      const label = labelAt(z, s.x, s.y);
+      if (!spaced(s.x, s.y) || label === 'old' || label === 'water') continue;
       if (ground.under(s.x, s.y) || rough.some(a => inShape(a.shape, s.x, s.y))) continue;
       const q = corners({ cx: s.x, cy: s.y, ux: s.ux, uy: s.uy, L: site.length, w: site.width });
       if (!onSheet(cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q)) continue;

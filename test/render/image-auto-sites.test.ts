@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { imageScene, plausibility } from '@/image';
 import { newPin, type ImagePin, type PinKindId } from '@/image-pins';
 import { sitesOf } from '@/image-siting';
-import { toSheet, fitImage } from '@/image-fit';
+import { toImage, toSheet, fitImage } from '@/image-fit';
 import type { ImageMask } from '@/image-masks';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
 import { paint, PICTURES } from '../support/pictures';
@@ -68,6 +68,15 @@ describe("the town's own sites", () => {
       open = clear && road;
     }
     expect(open).toBe(true);
+  });
+
+  test('the car park beside a reserved school leaves both schools on the stripes open', () => {
+    const stripes = PICTURES.stripes();
+    const scene = imageScene(stripes, { ...base, image: stripes.id, imageName: stripes.name });
+    expect(scene.town.buildings.filter(b => b.school)).toHaveLength(2);
+    expect(scene.schoolCatchments.map(c => c.homes)).toEqual([1500, expect.closeTo(1410.57, 1)]);
+    expect(scene.town.landuse.filter(a => a.cls === 'school')).toHaveLength(2);
+    expect(plausibility(scene.town)).toEqual([]);
   });
 
   test('at Amenities 0 the town has only what the pins ask for', () => {
@@ -187,6 +196,31 @@ describe("the town's own stops, stations and car parks", () => {
     expect(count(own, 'fuel')).toBeGreaterThan(0);
     expect(count(own, 'parking')).toBeGreaterThan(0);
     expect(plausibility(plain.town)).toEqual([]);
+  });
+
+  test.each([
+    ['fuel', 'gradient', 8000, 1, 800, 2],
+    ['cemetery', 'stripes', 5000, 1, 1500, 1],
+    ['cemetery', 'stripes', 5000, 2, 1500 / Math.sqrt(8), 2],
+  ] as const)('%s spacing holds at the fitted sites, including a pinned site', (kind, picture, scale, imageAmenities, spacing, minimum) => {
+    const image = PICTURES[picture]();
+    const set = { ...base, image: image.id, imageName: image.name, scale, imageAmenities };
+    const scene = imageScene(image, set);
+    const centres = ({ town }: typeof scene) => kind === 'fuel'
+      ? town.pois.filter(p => p.cls === 'fuel').map(p => [p.x, p.y])
+      : town.landuse.filter(a => a.cls === 'cemetery' && (a.reserved || a.sitePin)).map(a => centreOf(a.shape[0].pts));
+    const [x, y] = centres(scene)[0];
+    const fit = fitImage(scene.cam.rect, image.w, image.h, set.imageFit, set.imageFocus);
+    const [px, py] = toImage(fit, scene.cam.sx(x, y), scene.cam.sy(x, y, 0));
+    const p = pin(kind, px / image.w, py / image.h);
+    const pinned = imageScene(image, { ...set, imagePins: [p] });
+    expect(pinned.pins?.[p.id]).toBe(true);
+    for (const points of [centres(scene), centres(pinned)]) {
+      expect(points.length).toBeGreaterThanOrEqual(minimum);
+      for (const [i, [x, y]] of points.entries()) {
+        for (const [a, b] of points.slice(i + 1)) expect(Math.hypot(x - a, y - b)).toBeGreaterThanOrEqual(spacing);
+      }
+    }
   });
 
   test('people cross at a school gate and beside a bus stop', () => {

@@ -7,7 +7,8 @@
 import { BUILT, LABELS, type Label } from './image-tone';
 import { chamferDistance, type Zones } from './image-zones';
 import { TOWN_SITE_KINDS, type PinKindId, type TownSite } from './image-pins';
-import type { Town } from './tiles';
+import { centre } from './image-check';
+import type { Building, Town } from './tiles';
 
 /**
  * How much the town provides at an Amenities setting: as set up to 1, then growing to eight times
@@ -331,6 +332,21 @@ export class Coverage {
   served(s: Settlement): number {
     return s.homes <= 0 ? 1 : 1 - this.unserved(s) / s.homes;
   }
+}
+
+/** Allocate homes in reservation order to the schools that actually opened. A failed reservation keeps its place in the diagnostic. */
+export function realisedSchoolCatchments(h: Homes, planned: Catchment[], buildings: readonly Building[]): Catchment[] {
+  if (!planned.length) return planned;
+  const schools = new Set<string>();
+  for (const b of buildings) if (b.school) schools.add(centre(b.school.host === 'lot' ? b.school.yard : b.shape[0].pts).join(','));
+  if (planned.every(c => schools.has(c.site.join(',')))) return planned;
+  const result: Catchment[] = [];
+  const cover = new Coverage(h, true, result);
+  for (const c of planned) {
+    if (schools.has(c.site.join(','))) cover.serve(...c.site, c.radius ?? Infinity, c.capacity ?? Infinity);
+    else result.push({ ...c, homes: 0, furthestHomeCell: null });
+  }
+  return result;
 }
 
 /** A site of some kind, with the pin it stands for if any. */

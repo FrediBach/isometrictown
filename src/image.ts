@@ -31,7 +31,7 @@ import { fitImage, toImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
 import { DARKEST, readImage, remapTarget, targetGrid, toneAt, type Target } from './image-read';
 import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinKindId, type PinOutcomes, type PlacedPin, type TownSite } from './image-pins';
-import { amenityFactor, homesCell, homesOf, RANKS, townSites, type Catchment, type Homes } from './image-siting';
+import { amenityFactor, homesCell, homesOf, RANKS, realisedSchoolCatchments, townSites, type Catchment, type Homes } from './image-siting';
 import { cropOdds, fieldHints, SiteFit } from './image-cues';
 import { streets, tramRoute, type Graph } from './image-streets';
 import { chamferDistance, colourCounts, labelAt, REFERENCE, zone, type Zones } from './image-zones';
@@ -106,7 +106,7 @@ const SITING: (keyof Settings)[] = ['imageAmenities'];
 /** The last town laid out and the last target read, kept pristine: rendering writes into buildings. */
 let laid: { key: string; zoneKey: string; zones: Zones; streets: Streetscape } | null = null;
 let sited: { key: string; layout: Layout } | null = null;
-let built: { farms: FarmSurvey; key: string; town: Town; pinsMade: string[] } | null = null;
+let built: { schoolCatchments: Catchment[]; farms: FarmSurvey; key: string; town: Town; pinsMade: string[] } | null = null;
 let tinted: { key: string; picture: Picture } | undefined;
 let read: { key: string; target: Target } | null = null;
 
@@ -160,16 +160,16 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
     sited = { key: siteKey, layout: siteLayout(laid.streets, target, drawn, cam, box, style, masks, pins) };
   }
   const layout = sited.layout;
-  const scene = { schoolCatchments: layout.context.schoolCatchments ?? [], stationAttempts: laid.streets.stationAttempts, tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: layout.streets, region, style, masks, homes: layout.context.homes };
+  const scene = { stationAttempts: laid.streets.stationAttempts, tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: layout.streets, region, style, masks, homes: layout.context.homes };
   if (tuned) {
     const experiment = imageBuild(layout, scene.target, drawn, cam, note, true, undefined, masks, pins);
     revealMonuments(experiment.town, layout.context, pins, drawn);
-    return { ...scene, farms: experiment.farms, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, layout, drawn.scale, experiment.pinsMade) };
+    return { ...scene, schoolCatchments: experiment.schoolCatchments, farms: experiment.farms, blocks: experiment.blocks, town: experiment.town, prediction: experiment.prediction!, pins: pinOutcomes(pins, experiment.town, layout, drawn.scale, experiment.pinsMade) };
   }
   const buildKey = siteKey + keyOf(pic, drawn, BUILD_KEYS) + masksKey(drawn.imageMasks, BUILD_KEYS) + pinsKey(drawn.imagePins, 'build');
   if (built?.key !== buildKey) {
-    const { town, pinsMade, farms } = imageBuild(layout, target, { ...drawn, imageRelief: 0 }, cam, note, false, undefined, masks, pins);
-    built = { key: buildKey, town, pinsMade, farms };
+    const { town, pinsMade, farms, schoolCatchments } = imageBuild(layout, target, { ...drawn, imageRelief: 0 }, cam, note, false, undefined, masks, pins);
+    built = { key: buildKey, town, pinsMade, farms, schoolCatchments };
   }
   const town = structuredClone(built.town);
   imageHeights(town, target, cam, drawn, layout.context, masks);
@@ -184,13 +184,13 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
     const mark = SITE_MARKS[kind];
     return !mark || shows(cam, mark[0], mark[1]);
   });
-  return { ...scene, farms: built.farms, blocks: layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, layout, drawn.scale, built.pinsMade) : undefined, sites };
+  return { ...scene, schoolCatchments: built.schoolCatchments, farms: built.farms, blocks: layout.blocks, town, pins: pins.length ? pinOutcomes(pins, town, layout, drawn.scale, built.pinsMade) : undefined, sites };
 }
 
 /** Where each kind of landmark pin finds what it asked for in the town. */
-const PIN_FOUND: Partial<Record<PlacedPin['kind'], (town: Town) => [number, number][]>> = {
+const PIN_FOUND: Partial<Record<PlacedPin['kind'], (town: Town, pinId: string) => [number, number][]>> = {
   worship: (t) => t.tagged.filter((g) => g.building === 'church' || g.building === 'mosque' || g.building === 'temple').map((g) => [g.x, g.y]),
-  school: (t) => t.tagged.filter((g) => g.building === 'school').map((g) => [g.x, g.y]),
+  school: (t, pinId) => t.buildings.filter(b => b.school?.pinId === pinId).map(b => centre(b.shape[0].pts)),
   townhall: (t) => t.pois.filter((p) => p.cls === 'town_hall').map((p) => [p.x, p.y]),
   hospital: (t) => t.pois.filter((p) => p.cls === 'hospital').map((p) => [p.x, p.y]),
   fire: (t) => t.pois.filter((p) => p.cls === 'fire_station').map((p) => [p.x, p.y]),
@@ -210,7 +210,7 @@ function pinOutcomes(pins: readonly PlacedPin[], town: Town, layout: Layout, sca
       // Cleaning the network can still drop a pinned road, so look for it where it should cross the edge.
       const want = p.kind === 'road' ? (w: Way) => w.cls === 'primary' || w.cls === 'secondary' : (w: Way) => w.kind === 'rail';
       out[p.id] = placed.has(p.id) && town.ways.some((w) => want(w) && distanceTo(w.pts, p.x, p.y) < EDGE_NEAR);
-    } else out[p.id] = placed.has(p.id) && (!found || found(town).some(([x, y]) => Math.hypot(x - p.x, y - p.y) < reach));
+    } else out[p.id] = placed.has(p.id) && (!found || found(town, p.id).some(([x, y]) => Math.hypot(x - p.x, y - p.y) < reach));
   }
   return out;
 }
@@ -434,7 +434,7 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
  * out when `seenBefore` says so (§14.3). Tuning gains no likeness yet (see the plan's notes from
  * M5), so drawings are built untuned.
  */
-export function imageBuild(layout: Layout, target: Target, set: Settings, cam: Camera, note: (text: string) => void = () => {}, tuned = false, seenBefore?: Seen, masks?: MaskField, pins?: PlacedPin[]): { town: Town; blocks: Block[]; prediction: Prediction | null; pinsMade: string[]; farms: FarmSurvey } {
+export function imageBuild(layout: Layout, target: Target, set: Settings, cam: Camera, note: (text: string) => void = () => {}, tuned = false, seenBefore?: Seen, masks?: MaskField, pins?: PlacedPin[]): { town: Town; blocks: Block[]; prediction: Prediction | null; pinsMade: string[]; farms: FarmSurvey; schoolCatchments: Catchment[] } {
   // Buildings add land use, and rendering can put roundabout islands in the parks.
   const town: Town = { ...layout.town, green: [...layout.town.green], landuse: [...layout.town.landuse], pois: [...layout.town.pois] };
   const blocks = structuredClone(layout.blocks);
@@ -511,7 +511,8 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   town.nearby = { landuse: town.landuse, pois: town.pois, numbers: [], helipads: [], ways: town.ways };
   // Drawings shape heights afterwards, on a copy, with the masks' own strengths.
   imageHeights(town, target, cam, set, ctx, set.imageRelief > 0 ? masks : undefined);
-  return { town, blocks, prediction, pinsMade, farms };
+  const schoolCatchments = ctx.homes ? realisedSchoolCatchments(ctx.homes, ctx.schoolCatchments ?? [], town.buildings) : [];
+  return { town, blocks, prediction, pinsMade, farms, schoolCatchments };
 }
 
 /**
