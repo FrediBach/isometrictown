@@ -1,5 +1,5 @@
 import {
-  FanIcon, FerrisWheelIcon, Music2Icon, TentTreeIcon, AmphoraIcon, AnchorIcon, BusFrontIcon, CastleIcon, ChurchIcon, CircleDotIcon, CitrusIcon, CrossIcon, DropletIcon, DropletsIcon, EllipsisVerticalIcon, FactoryIcon, FlameIcon, Flower2Icon,
+  BalloonIcon, BoneIcon, CogIcon, ScanLineIcon, SailboatIcon, FanIcon, FerrisWheelIcon, Music2Icon, TentTreeIcon, AmphoraIcon, AnchorIcon, BusFrontIcon, CastleIcon, ChurchIcon, CircleDotIcon, CitrusIcon, CrossIcon, DropletIcon, DropletsIcon, EllipsisVerticalIcon, FactoryIcon, FlameIcon, Flower2Icon,
   FootprintsIcon, FuelIcon, GoalIcon, GrapeIcon, Grid2x2Icon, HospitalIcon, LandmarkIcon, RefreshCcwIcon,
   MountainIcon, PickaxeIcon, PlaneIcon, RouteIcon, SchoolIcon, ShipIcon, SignpostIcon, ShrubIcon, SproutIcon, SquareParkingIcon, StoreIcon, TentIcon, ToyBrickIcon, TractorIcon, TrainFrontIcon, TrainTrackIcon, TreePineIcon, TreesIcon,
   DicesIcon, UmbrellaIcon, VolleyballIcon, WavesIcon, WavesLadderIcon, WheatIcon,
@@ -12,6 +12,11 @@ export const PIN_ICONS: Record<PinKindId, typeof ChurchIcon> = {
   windmill: FanIcon,
   ferrisWheel: FerrisWheelIcon,
   bandstand: Music2Icon,
+  balloon: BalloonIcon,
+  dinosaur: BoneIcon,
+  watermill: CogIcon,
+  hedgeMaze: ScanLineIcon,
+  shipwreck: SailboatIcon,
   castle: CastleIcon,
   fountain: DropletsIcon,
   statue: AmphoraIcon,

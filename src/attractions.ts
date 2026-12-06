@@ -1,5 +1,8 @@
 import { newSolid, type Build, type Solid } from './buildings';
 import type { Camera } from './camera';
+import { hedgeMaze } from './hedge-maze';
+import { hash } from './rng';
+import { shipwreck, watermill } from './waterfront-attractions';
 import { left } from './decay';
 import { ATTRACTION_HEIGHT, isAttraction } from './image-pins';
 import { onMask, type Extra } from './infra';
@@ -181,22 +184,105 @@ function bandstand(T: Frame, s: Solid, cam: Camera): void {
   }
 }
 
-const MODELS = { circus, windmill, ferrisWheel, bandstand };
+/** A tethered balloon with sewn gores and a wicker basket suspended over its winch cart. */
+function balloon(T: Frame, s: Solid, cam: Camera): void {
+  const fine = shows(cam, LOD.attractionDetail), n = 32;
+  const profile = [[16.6, 1.3], [18.4, 2.6], [21.2, 4.8], [24.7, 7.0], [27.6, 7.9],
+    [30.3, 7.8], [32.8, 6.7], [34.7, 4.7], [35.65, 2.4], [36, 0.6]];
+  const rings = profile.map(([z, r]) => ring(T, n, r, r, z));
+  for (let k = 1; k < rings.length; k++) skin(s, rings[k - 1], rings[k]);
+  s.faces.push([rings[0].flat()], [rings[rings.length - 1].flat()]);
+  // Walk the outside of the convex envelope in projection, retaining world points for hidden lines.
+  const vertices = rings.flat().map(p => ({ p, x: cam.sx(p[0], p[1]), y: cam.sy(p[0], p[1], p[2]) }));
+  const outline: number[][] = [];
+  for (let i = 0; i < 96; i++) {
+    const a = TAU * i / 96, dx = Math.cos(a), dy = Math.sin(a);
+    let best = vertices[0];
+    for (const v of vertices) if ((v.x - best.x) * dx + (v.y - best.y) * dy > 0) best = v;
+    if (outline.at(-1) !== best.p) outline.push(best.p);
+  }
+  stroke(s, outline, LINEWORK, true);
+  for (let i = 0; i < n; i += fine ? 2 : 4) stroke(s, rings.map(r => r[i]), ROOFS);
+  stroke(s, rings[0], LINEWORK, true);
+  T.box(-1.3, 1.3, -0.95, 0.95, 11.7, 13.2);
+  for (const d of [-1, 1]) {
+    T.line([1.3 * d, -0.95, 13.2], [1.1 * d, -0.6, 16.6]);
+    T.line([1.3 * d, -0.8, 11.8], [7 * d, -2.3, 4.8], [11 * d, -3, 0.5]);
+  }
+  T.box(9.4, 12.2, -4, -2, 0.45, 1.5);
+  if (fine) {
+    T.wheel(10, -4, 0.55);
+    T.wheel(11.7, -4, 0.55);
+    T.line([-1, 0.8, 12], [-5.2, 4.7, 4.5], [-8, 7, 0.15]);
+    T.line([-1.3, -0.96, 12.6], [1.3, -0.96, 12.6]);
+  }
+}
+
+/** An articulated sauropod mount with a sweeping tail, barrel ribs and a small head held above the shoulder. */
+function dinosaur(T: Frame, s: Solid, cam: Camera): void {
+  const fine = shows(cam, LOD.attractionDetail);
+  // The continuous spine tapers along the tail and thickens again behind the skull.
+  const spine = [[-15.7, 2.4, 0.12], [-12.1, 2.6, 0.22], [-8.4, 4.1, 0.35], [-5.1, 6.5, 0.52],
+    [-2.6, 7.35, 0.62], [0.6, 7.7, 0.63], [3.6, 7.25, 0.55], [5.5, 7.8, 0.43],
+    [8.0, 10.4, 0.45], [10.2, 12.6, 0.38], [11.8, 13.85, 0.37], [13.0, 14.1, 0.42]];
+  const bone = (profile: number[][], b: number) => T.plate([
+    ...profile.map(([x, z, r]) => [x, b, z + r]), ...profile.slice().reverse().map(([x, z, r]) => [x, b, z - r]),
+  ]);
+  bone(spine, 0);
+  T.plate([[12.5, 0, 14.42], [13.2, 0, 15.12], [14.45, 0, 15.05], [15.85, 0, 14.18],
+    [15.7, 0, 13.62], [14.3, 0, 13.67], [13.1, 0, 13.25]]);
+  if (fine) T.line([13.05, -0.1, 13.7], [14.45, -0.1, 12.85], [15.6, -0.1, 13.16]);
+  const ribs = fine ? 8 : 5;
+  for (let i = 0; i < ribs; i++) {
+    const t = (i + 0.5) / ribs, a = -4.0 + 7.7 * t, bulge = Math.sin(Math.PI * t);
+    const back = 7.18 + 0.38 * bulge;
+    s.lines.push({ pen: LINEWORK, pts: Array.from({ length: 19 }, (_, j) => {
+      const theta = TAU * j / 18;
+      const drop = (1 - Math.cos(theta)) * 0.5;
+      return T.P(a - drop * 0.85, Math.sin(theta) * (1.15 + 0.95 * bulge), back - drop * (2.1 + 1.6 * bulge));
+    }).flat() });
+  }
+  for (const side of [-1, 1]) for (const hip of [-3.9, 3.3]) {
+    const b = side * 1.25, stride = side * (hip < 0 ? 0.8 : -0.7);
+    const knee = hip + stride + (hip < 0 ? 0.8 : -0.45), ankle = hip + stride * 1.5;
+    T.plate([[hip - 0.53, b, 6.4], [hip + 0.65, b, 6.35], [knee + 0.38, b, 3.35], [ankle + 0.25, b, 1.02],
+      [ankle + 0.8, b, 0.55], [ankle - 0.35, b, 0.55], [ankle - 0.25, b, 1.02], [knee - 0.35, b, 3.36]]);
+    T.line([hip, b, 6.2], [hip + 0.45, b * 0.55, 7.0], [hip, 0, 7.15]);
+  }
+  for (const x of [-4, 4]) {
+    T.box(x - 0.8, x + 0.8, -0.75, 0.75, 0, 0.35);
+    T.line([x, 0, 0.35], [x, 0, 6.9]);
+  }
+  if (fine) for (let i = 1; i < spine.length - 2; i++) {
+    const [x, z, r] = spine[i];
+    T.line([x - 0.25, 0, z + r], [x - 0.55, 0, z + r + 0.65], [x + 0.18, 0, z + r]);
+  }
+}
+
+const MODELS = { circus, windmill, ferrisWheel, bandstand, balloon, dinosaur, hedgeMaze, watermill, shipwreck };
 
 /** Build the attractions on the plots reserved by image pins, with the same depth and pens as the town. */
 export function attractions(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const solids: Solid[] = [];
   for (const a of town.landuse) {
-    if (!a.sitePin || !isAttraction(a.cls) || !shows(B.cam, LOD.attraction, ATTRACTION_HEIGHT[a.cls])) continue;
+    if (!a.sitePin || !isAttraction(a.cls)) continue;
     const r = bestRect(a.shape[0].pts).rect;
     if (!r) continue;
     const { cx, cy, ux, uy } = r;
-    if (onMask(paper, M.road, cx, cy) || onMask(paper, M.water, cx, cy) || onMask(paper, M.foot, cx, cy)) continue;
+    const span = a.cls === 'hedgeMaze' || a.cls === 'shipwreck' ? r.L : ATTRACTION_HEIGHT[a.cls];
+    if (!shows(B.cam, LOD.attraction, span)) continue;
+    const bank = a.cls === 'watermill' || a.cls === 'shipwreck';
+    if (onMask(paper, M.road, cx, cy) || (!bank && onMask(paper, M.water, cx, cy)) || onMask(paper, M.foot, cx, cy)) continue;
     if (a.cls === 'circus' && B.set.abandon > 0 && left(B, 'leisure', cx, cy, 31040)) continue;
+    if (a.cls === 'balloon' && B.set.abandon > 0 && left(B, 'leisure', cx, cy, 31082)) continue;
     const s = newSolid();
     // Face the entrance or sails towards the near side of the fitted plot.
     const sign = ux * B.cam.cb - uy * B.cam.sb < 0 ? -1 : 1;
-    MODELS[a.cls](local(B, s, cx, cy, ux * sign, uy * sign), s, B.cam);
+    const pts = a.shape[0].pts;
+    // Bank sites keep the fitted direction. The left of the mill is always its wheel side.
+    const length = Math.hypot(pts[2] - pts[0], pts[3] - pts[1]);
+    const T = bank ? local(B, s, cx, cy, (pts[2] - pts[0]) / length, (pts[3] - pts[1]) / length) : local(B, s, cx, cy, ux * sign, uy * sign);
+    MODELS[a.cls](T, s, B.cam, hash(...B.key(cx, cy), B.set.seed, 31080) * 0x100000000);
     s.facet = a.cls;
     s.shade = s.faces;
     solids.push(s);

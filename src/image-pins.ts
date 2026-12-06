@@ -29,7 +29,7 @@ export type PinKind = {
   /** The land cover that must remain at the centre after the zone is divided into parcels and fringes. */
   cover?: 'beach' | 'meadow' | 'wetland' | 'scrub' | 'rock' | 'orchard' | 'vineyard';
   /** A selected ground pin where a new pin of this kind starts. */
-  host?: 'park' | 'meadow' | 'square';
+  host?: 'park' | 'meadow' | 'square' | 'sand';
   /** Kinds that mark where a route crosses the edge of the drawing: the pin keeps to the edge nearest it. */
   edge?: true;
   /** What the panel says it does. */
@@ -48,6 +48,11 @@ const kinds = {
   windmill: { label: 'Windmill', entry: 'windmill', stage: 'build', host: 'park', note: 'A tapered tower mill with a pointed cap and four lattice sails.', hint: 'Try a park or an open plot with room between paths and streets.' },
   ferrisWheel: { label: 'Ferris wheel', entry: 'ferrisWheel', stage: 'build', host: 'park', note: 'A spoked observation wheel with hanging gondolas on two trestles.', hint: 'Try a park or an open plot with room between paths and streets.' },
   bandstand: { label: 'Bandstand', entry: 'bandstand', stage: 'build', host: 'park', note: 'An octagonal park bandstand with an open colonnade and a bell-shaped roof.', hint: 'Try a park or an open plot with room between paths and streets.' },
+  balloon: { label: 'Tethered hot-air balloon', entry: 'balloon', stage: 'build', host: 'park', note: 'A ribbed balloon above its wicker basket, tied down to a winch cart and ground pegs.', hint: 'Try a park or an open plot with room for the tethers.' },
+  dinosaur: { label: 'Dinosaur skeleton', entry: 'dinosaur', stage: 'build', host: 'park', note: 'A long-necked sauropod on museum mounts, with an open rib cage and a sweeping tail.', hint: 'Try a park or a long open plot between streets.' },
+  watermill: { label: 'Riverside watermill', entry: 'watermill', stage: 'build', note: 'A gabled millhouse on the bank with its paddle wheel turning in the water.', hint: 'Try a stream bank or the edge of open water with clear ground alongside.' },
+  hedgeMaze: { label: 'Hedge maze', entry: 'hedgeMaze', stage: 'build', host: 'park', note: 'Clipped hedges enclose a winding path from the entrance to a sundial. The drawing seed sets the route.', hint: 'Try a park or a broad clear patch between paths.' },
+  shipwreck: { label: 'Shipwreck', entry: 'shipwreck', stage: 'build', host: 'sand', note: 'A listing timber hull with exposed ribs, a splintered mast and a torn sail.', hint: 'Try the edge of open water or a stretch of sandy beach.' },
   castle: { label: 'Castle keep', entry: 'castles', stage: 'site', note: 'A freestanding keep with battlements on a dry plot.', hint: 'Try open ground beside a street, path or park.' },
   fountain: { label: 'Fountain', entry: 'fountains', stage: 'site', host: 'square', note: 'A tiered cascade or a crown of water jets. Select a square pin to place it there, or let the seed choose a compact paved surround or bare ground.', hint: 'Try a square or open ground beside a path, street or park.' },
   statue: { label: 'Statue', entry: 'fountains', stage: 'site', host: 'square', note: 'A winged figure or a standard bearer on a stepped plinth. It can stand on the selected square, on a small paved surround or directly on the ground.', hint: 'Try a square or open ground beside a path, street or park.' },
@@ -109,7 +114,7 @@ export const MONUMENT_SIZE = {
 } as const;
 
 /** Highest point of each hand-placed attraction in metres, including finials and pennants. */
-export const ATTRACTION_HEIGHT = { circus: 17, windmill: 22, ferrisWheel: 34, bandstand: 10 } as const;
+export const ATTRACTION_HEIGHT = { circus: 17, windmill: 22, ferrisWheel: 34, bandstand: 10, balloon: 36, dinosaur: 15.2, watermill: 10, hedgeMaze: 2.2, shipwreck: 10 } as const;
 /** A freestanding attraction for which a pin reserves an open plot. */
 export type AttractionKind = keyof typeof ATTRACTION_HEIGHT;
 /** Whether this site uses one of the hand-placed attraction models. */
@@ -120,7 +125,7 @@ export function isAttraction(kind: string): kind is AttractionKind {
 /** The groups the panel lists the kinds in. */
 export const PIN_GROUPS: { caption: string; kinds: PinKindId[] }[] = [
   { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire', 'castle', 'cemetery'] },
-  { caption: 'Attractions', kinds: ['circus', 'windmill', 'ferrisWheel', 'bandstand', 'statue', 'fountain'] },
+  { caption: 'Attractions', kinds: ['circus', 'windmill', 'ferrisWheel', 'bandstand', 'balloon', 'dinosaur', 'watermill', 'hedgeMaze', 'shipwreck', 'statue', 'fountain'] },
   { caption: 'Streets and shops', kinds: ['roundabout', 'signals', 'crossing', 'bus', 'fuel', 'parking', 'shop'] },
   { caption: 'Recreation', kinds: ['playground', 'football', 'tennis', 'basketball', 'track', 'pool', 'campsite'] },
   { caption: 'Work and transport', kinds: ['road', 'rail', 'station', 'harbour', 'ferry', 'airfield', 'chimney', 'quarry', 'farm'] },

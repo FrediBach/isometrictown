@@ -80,13 +80,14 @@ function parasol(x: number, y: number, h: (k: number) => number): Solid {
 export function beaches(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const list = town.cover.filter((c) => c.cls === 'beach');
   if (!list.length || !B.set.ground || !shows(B.cam, LOD.beach)) return { solids: [], draw: () => {} };
+  const wrecks = town.landuse.filter(a => a.sitePin && a.cls === 'shipwreck');
   const solids: Solid[] = [];
   const towels: number[][] = [];
   for (const a of list) {
     const { rect: r } = bestRect(a.shape[0].pts);
     if (!r) continue;
     grid(B, r, 7, 700, (x, y, h) => {
-      if (h(0) > 0.3 || !inside(a, x, y) || !free(paper, M, x, y)) return;
+      if (h(0) > 0.3 || !inside(a, x, y) || !free(paper, M, x, y) || wrecks.some(w => inside(w, x, y))) return;
       if (B.set.abandon > 0 && left(B, 'leisure', x, y, 9840)) return;
       solids.push(parasol(x, y, h));
       const ang = h(3) * Math.PI;

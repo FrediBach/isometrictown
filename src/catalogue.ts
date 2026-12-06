@@ -656,6 +656,36 @@ const ENTRIES_BY_HAND: Entry[] = [
     needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/bandstand'],
   },
   {
+    id: 'balloon', group: 'land', name: 'Tethered hot-air balloon', source: ['invented'],
+    what: 'A ribbed balloon above its wicker basket, tied down to a winch cart and ground pegs.',
+    how: 'An image pin reserves a clear plot for the basket and tethers.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/balloon'],
+  },
+  {
+    id: 'dinosaur', group: 'land', name: 'Dinosaur skeleton', source: ['invented'],
+    what: 'A long-necked sauropod on museum mounts, with an open rib cage and a sweeping tail.',
+    how: 'An image pin reserves an open plot long enough for the exhibit.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/dinosaur'],
+  },
+  {
+    id: 'watermill', group: 'land', name: 'Riverside watermill', source: ['invented'],
+    what: 'A gabled millhouse on the bank with its paddle wheel turning in the water.',
+    how: 'An image pin fits the house on dry land and the wheel over a stream or a water polygon.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/watermill'],
+  },
+  {
+    id: 'hedgeMaze', group: 'land', name: 'Hedge maze', source: ['invented'],
+    what: 'Clipped hedges enclose a winding path from the entrance to a sundial. The drawing seed sets the route.',
+    how: 'An image pin reserves a garden plot and lays out connected passages to the centre.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/hedgeMaze'],
+  },
+  {
+    id: 'shipwreck', group: 'land', name: 'Shipwreck', source: ['invented'],
+    what: 'A listing timber hull with exposed ribs, a splintered mast and a torn sail.',
+    how: 'An image pin finds a shallow shore or a dry beach clear of streets and piers.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/shipwreck'],
+  },
+  {
     id: 'fountains',
     group: 'streets',
     name: 'Fountains and statues',

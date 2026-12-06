@@ -10,6 +10,7 @@ import { BUILT, type Label, type SiteLook } from './image-tone';
 import { ATTRACTION_HEIGHT, isAttraction, pinReach, pinsAt, type AttractionKind, type PinKindId, type PlacedPin } from './image-pins';
 import { choose, Coverage, edgeAt, settlementNear, type Settlement } from './image-siting';
 import { fieldGround, fitOf, PLAIN } from './image-cues';
+import { bankSite } from './image-bank-sites';
 import { pathLength, walk } from './streets';
 import { bestRect, corners } from './shape';
 import { LOD } from './lod';
@@ -198,7 +199,7 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
   const access = (w: Way) => w.kind === 'road' && !w.bridge && !w.streetTram && w.cls !== 'service';
   const made: string[] = [];
   const pins = placement?.pins.filter(p => p.kind === 'parking') ?? [];
-  const suitable = placement && (pins.length || anchors) ? siteGround(town, placement, true) : undefined;
+  const suitable = placement && (pins.length || anchors) ? siteGround(town, placement, 'industrial') : undefined;
   const place = (w: Way, x: number, y: number, ux: number, uy: number, pin?: PlacedPin, near = false) => {
     const entry = w.width / 2 + 3, cx = x + ux * (entry + 12), cy = y + uy * (entry + 12);
     const label = labelAt(z, cx, cy);
@@ -260,6 +261,7 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
 export const SITE_SIZE = {
   football: [29, 19], tennis: [13, 7], basketball: [15, 8.5], track: [45, 22], playground: [7, 4], pool: [12.5, 6.25],
   cemetery: [14, 10], circus: [19, 14], windmill: [12, 8], ferrisWheel: [18, 9], bandstand: [8, 7],
+  balloon: [13, 11], dinosaur: [17, 6], hedgeMaze: [15, 14], watermill: [9, 6], shipwreck: [13, 5],
 } as const;
 
 type SiteKind = Exclude<keyof typeof SITE_SIZE, AttractionKind>;
@@ -310,7 +312,8 @@ export function printableSite(cam: Camera | undefined, ring: number[], height = 
 }
 
 /** Sites chosen by hand can use a clear neighbourhood lot or meadow as well as a park. */
-export function siteGround(town: Town, { cam, pins }: Pick<AmenityContext, 'cam' | 'pins'>, allowIndustrial = false) {
+export function siteGround(town: Town, { cam, pins }: Pick<AmenityContext, 'cam' | 'pins'>, use: 'open' | 'industrial' | 'bank' = 'open') {
+  const shore = use === 'bank';
   const verges = new Footprints();
   for (const w of town.ways) {
     const p = w.pts, width = Math.max(2, w.width);
@@ -320,13 +323,13 @@ export function siteGround(town: Town, { cam, pins }: Pick<AmenityContext, 'cam'
         ux: dx / length, uy: dy / length, L: length + width, w: width }));
     }
   }
-  const areas = [...town.water, ...town.wood, ...town.plazas, ...town.pools,
-    ...town.cover.filter(a => a.cls !== 'meadow').map(a => a.shape),
-    ...town.landuse.filter(a => a.cls !== 'residential' && !(allowIndustrial && a.cls === 'industrial')).map(a => a.shape)];
+  const areas = [...(shore ? [] : town.water), ...town.wood, ...town.plazas, ...town.pools,
+    ...town.cover.filter(a => a.cls !== 'meadow' && !(shore && a.cls === 'beach')).map(a => a.shape),
+    ...town.landuse.filter(a => a.cls !== 'residential' && !(use === 'industrial' && a.cls === 'industrial')).map(a => a.shape)];
   // Land held by another ground pin keeps its use, including fallow parts of fields and meadow.
   if (cam) for (const p of pinsAt(pins, 'zone')) {
     const r = p.sr - p.sf / 2;
-    if (p.kind === 'park' || r <= 0) continue;
+    if (p.kind === 'park' || (shore && (p.kind === 'water' || p.kind === 'sand')) || r <= 0) continue;
     const pts = [];
     for (let i = 0; i < 24; i++) {
       const angle = 2 * Math.PI * i / 24;
@@ -417,19 +420,27 @@ export function reserveSites(town: Town, ctx: AmenityContext, blocks: readonly B
   if (!requested.length && !ctx.homes) return [];
   const suitable = siteGround(town, ctx), grounds = new Footprints(), made = [];
   const reach = pinReach(ctx.set.scale ?? 0);
+  let bankGround: ReturnType<typeof siteGround> | undefined;
   for (const b of town.buildings) grounds.add(b.shape[0].pts);
   for (const b of blocks) for (const l of b.lots) if (l.use) grounds.add(lotRing(l));
   for (const pin of requested) {
     const kind = pin.kind as keyof typeof SITE_SIZE;
     const cam = ctx.cam;
-    // Leave a little depth visible behind the front of the attraction.
-    const heading = isAttraction(kind) && cam ? {
-      ...pin, ux: cam.cb * Math.cos(0.38) + cam.sb * Math.sin(0.38),
-      uy: -cam.sb * Math.cos(0.38) + cam.cb * Math.sin(0.38),
-    } : pin;
-    const fit = (size: readonly [number, number]) => findPinnedSite(town, ctx, heading, reach, grounds, suitable, size);
-    // A small-sided pitch fits between streets where the larger neighbourhood ground cannot.
-    const q = fit(SITE_SIZE[kind]) ?? (kind === 'football' ? fit([21, 14]) : undefined);
+    let q: number[] | undefined;
+    if (kind === 'watermill' || kind === 'shipwreck') {
+      const clear = bankGround ??= siteGround(town, ctx, 'bank');
+      q = bankSite(town, kind, pin, reach, SITE_SIZE[kind], ctx.ground, ring =>
+        printableSite(cam, ring, ATTRACTION_HEIGHT[kind]) && !grounds.touches(ring) && !ctx.laid.touches(ring) && clear(ring));
+    } else {
+      // Leave a little depth visible behind the front of the attraction.
+      const heading = isAttraction(kind) && cam ? {
+        ...pin, ux: cam.cb * Math.cos(0.38) + cam.sb * Math.sin(0.38),
+        uy: -cam.sb * Math.cos(0.38) + cam.cb * Math.sin(0.38),
+      } : pin;
+      const fit = (size: readonly [number, number]) => findPinnedSite(town, ctx, heading, reach, grounds, suitable, size);
+      // A small-sided pitch fits between streets where the larger neighbourhood ground cannot.
+      q = fit(SITE_SIZE[kind]) ?? (kind === 'football' ? fit([21, 14]) : undefined);
+    }
     if (!q) continue;
     addSite(town, kind, q, ...centre(q), pin.id);
     grounds.add(q);
