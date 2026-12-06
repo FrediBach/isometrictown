@@ -12,3 +12,4 @@ How the app is put together, for anyone changing the code. What the app draws is
 | [ui.md](ui.md) | work on the React side: settings, the renderer, persistence, recolouring |
 | [testing.md](testing.md) | run or add tests, read a changed golden, or record map data for a new test case |
 | [extending.md](extending.md) | need a recipe: a new feature, setting, building style or palette |
+| [Image settlement growth plan](plans/image-settlement-growth.md) | plan how image-mode villages, towns and city districts grow, from field tracks and shopping streets to schools, transport and industry |
