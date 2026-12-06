@@ -7,6 +7,7 @@ import { decodePicture, encodePicture, nameOf, pictureId } from '@/app/image-sto
 import { amenitiesOf, civicSites, parishChurch, parkingSites } from '@/image-amenities';
 import { rockSites } from '@/image-rock';
 import { ferryLandings } from '@/image-ferries';
+import { buildingsOf } from '@/image-buildings';
 import { farmsteads } from '@/image-works';
 import type { Target } from '@/image-read';
 import { Footprints, Ground, inShape, streetClearance } from '@/image-check';
@@ -530,6 +531,24 @@ describe('blocks and lots', () => {
     return { x0: -60, y0: -60, cell, W, H, label: new Uint8Array(W * H).fill(LABELS.indexOf(label)), level: new Float32Array(W * H).fill(0.5), warmth: new Float32Array(W * H).fill(0.5), sp: new Int32Array(W * H) };
   };
   const vary = (x: number, y: number, salt: number) => (Math.abs(Math.sin(x * 12.9898 + y * 78.233 + salt)) * 43758.5453) % 1;
+
+  test('a school lot records its own pitch when one fits in the adjoining park', () => {
+    const lot: Lot = { o: [0, 0, 60, 0], i: [0, 35, 60, 35], depth: 35, block: 0, side: 0, index: 0,
+      label: 'suburb', warmth: 0.5, level: 0.5, use: 'school', schoolPin: 'p1' };
+    const ring = lotRing(lot);
+    const block = { lots: [lot], face: ring, rim: ring, court: null, label: lot.label, level: lot.level, depth: lot.depth };
+    const cam = new Camera(DEFAULT_SETTINGS);
+    const park = [{ pts: [65, -40, 185, -40, 185, 80, 65, 80], seam: new Uint8Array(4) }];
+    const build = (parks: typeof park[]) => buildingsOf([block], { cam, set: DEFAULT_SETTINGS, target: readImage(PICTURES.gradient(), DEFAULT_SETTINGS, cam.rect),
+      style: STYLES.central, box: [-100, -100, 200, 200], z: plan('suburb'), vary,
+      occ: new Occupancy(-100, -100, 2, 300, 300), ground: new Ground(empty()), laid: new Footprints(),
+      plazas: [], parks, paths: [], ways: [], cores: [], mmPerMetre: cam.s });
+    const built = build([park]);
+    const pitch = built.landuse.find(a => a.cls === 'pitch');
+    expect(pitch).toBeDefined();
+    expect(built.buildings[0].school).toEqual({ host: 'lot', pinId: 'p1', yard: ring, frontage: lot.o, pitch: pitch!.shape[0].pts });
+    expect(build([]).buildings[0].school).toMatchObject({ yard: ring, pitch: null });
+  });
 
   test('the faces of a street grid are its blocks, counter-clockwise, without the outside or the dead end', () => {
     const faces = facesOf(grid);

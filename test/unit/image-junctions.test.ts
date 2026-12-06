@@ -115,6 +115,7 @@ test('people cross where they come and go: within reach of the street, clear of 
   // A school 20 m from the street, and two park gates, one at the kerb and one too far back for a crossing of its own.
   const made = crossingsAt(ways, [], [[60, 20], [140, 6, 12], [100, 20, 12]]);
   expect(made.map((c) => [Math.round(c.x), Math.round(c.y)])).toEqual([[60, 0], [140, 0]]);
+  expect(made.map(c => c.requestedAt)).toEqual([[60, 20], [140, 6]]);
   // Near the street's end, or beside a crossing already there, none.
   expect(crossingsAt(ways, made, [[5, 5], [65, 5]])).toEqual(made);
 });

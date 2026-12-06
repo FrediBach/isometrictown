@@ -10,6 +10,12 @@ export type Ring = { pts: number[]; seam: Uint8Array };
 /** Outer ring (counter-clockwise) followed by holes (clockwise). */
 export type Shape = Ring[];
 
+/** The ground and access fitted with an image-mode school, in local metres. */
+export type SchoolGround = { pinId: string | null } & (
+  | { host: 'lot'; yard: number[]; frontage: number[]; pitch: number[] | null }
+  | { host: 'street'; yard: number[] | null; street: number[]; segmentOffset: number; entrance: [number, number]; footway: number[] | null }
+);
+
 /**
  * `guess` marks a building whose height is OpenMapTiles' 5 m default, i.e. the map gives none.
  * `context` marks one loaded only so that its neighbours are classified as they would be from
@@ -20,6 +26,7 @@ export type Building = {
   shape: Shape; h: number; min: number; guess?: boolean; context?: boolean; info?: Info; castlePin?: string; keep?: boolean;
   /** Image mode's choice of a chimney stack for a works hall: true for one, false for none. Unset, the renderer chooses by seed. */
   stack?: boolean;
+  school?: SchoolGround;
 };
 /**
  * Building tags from OpenStreetMap, at the building's centre. Image mode gives the same evidence
@@ -32,7 +39,7 @@ export type Controls = {
   signals: number[];
   /** Offsets in signals of the junctions chosen by hand. */
   pinnedSignals?: number[];
-  crossings: { x: number; y: number; kind: 'zebra' | 'signals'; pinned?: true }[];
+  crossings: { x: number; y: number; kind: 'zebra' | 'signals'; pinned?: true; requestedAt?: [number, number] }[];
 };
 /** `sub` is the OpenMapTiles subclass (tram, narrow_gauge, steps…), `service` the kind of service road (parking_aisle, driveway…). `streetTram` marks a shared tram corridor on both road and rail. */
 export type Way = {

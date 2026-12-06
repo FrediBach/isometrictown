@@ -31,7 +31,7 @@ import { fitImage, toImage } from './image-fit';
 import { activeMasks, BUILD_KEYS, groundValue, LAYOUT_KEYS, MaskField, masksKey, READ_KEYS, SITE_KEYS, ZONE_KEYS, type MaskKey } from './image-masks';
 import { DARKEST, readImage, remapTarget, targetGrid, toneAt, type Target } from './image-read';
 import { PIN_KINDS, pinReach, pinsAt, pinsKey, placePins, type PinKindId, type PinOutcomes, type PlacedPin, type TownSite } from './image-pins';
-import { amenityFactor, homesCell, homesOf, RANKS, townSites, type Homes } from './image-siting';
+import { amenityFactor, homesCell, homesOf, RANKS, townSites, type Catchment, type Homes } from './image-siting';
 import { cropOdds, fieldHints, SiteFit } from './image-cues';
 import { streets, tramRoute, type Graph } from './image-streets';
 import { chamferDistance, colourCounts, labelAt, REFERENCE, zone, type Zones } from './image-zones';
@@ -87,7 +87,7 @@ export function imageRegion(set: Settings): Region {
 }
 
 /** Everything a drawing from an image needs: the drawn-as settings, the camera, the target, the land plan and the town. */
-export type Scene = { farms: FarmSurvey; stationAttempts: StationAttempt[]; tintedSource?: Picture; set: Settings; cam: Camera; frame: Frame; box: [number, number, number, number]; target: Target; zones: Zones; streets: Graph; blocks: Block[]; town: Town; region: Region; style: Style; prediction?: Prediction; /** The settings masks change over parts of the picture, on the target's grid. */ masks?: MaskField; /** What became of each pin. */ pins?: PinOutcomes; /** Who lives where, and the settlements they make. */ homes?: Homes; /** The town's own sites on the picture, for the pin panel. */ sites?: TownSite[] };
+export type Scene = { schoolCatchments: Catchment[]; farms: FarmSurvey; stationAttempts: StationAttempt[]; tintedSource?: Picture; set: Settings; cam: Camera; frame: Frame; box: [number, number, number, number]; target: Target; zones: Zones; streets: Graph; blocks: Block[]; town: Town; region: Region; style: Style; prediction?: Prediction; /** The settings masks change over parts of the picture, on the target's grid. */ masks?: MaskField; /** What became of each pin. */ pins?: PinOutcomes; /** Who lives where, and the settlements they make. */ homes?: Homes; /** The town's own sites on the picture, for the pin panel. */ sites?: TownSite[] };
 
 /**
  * Settings the layout depends on. Colour zoning uses the Classic pens on white paper.
@@ -160,7 +160,7 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
     sited = { key: siteKey, layout: siteLayout(laid.streets, target, drawn, cam, box, style, masks, pins) };
   }
   const layout = sited.layout;
-  const scene = { stationAttempts: laid.streets.stationAttempts, tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: layout.streets, region, style, masks, homes: layout.context.homes };
+  const scene = { schoolCatchments: layout.context.schoolCatchments ?? [], stationAttempts: laid.streets.stationAttempts, tintedSource: tinted?.picture, set: drawn, cam, frame, box, target: remapTarget(target, drawn), zones: laid.zones, streets: layout.streets, region, style, masks, homes: layout.context.homes };
   if (tuned) {
     const experiment = imageBuild(layout, scene.target, drawn, cam, note, true, undefined, masks, pins);
     revealMonuments(experiment.town, layout.context, pins, drawn);
@@ -406,7 +406,7 @@ export function siteLayout(s: Streetscape, target: Target, set: Settings, cam: C
   const carParks = parkingSites(town, s.zones, occ, s.vary, pins?.length ? { pins, reach: pinReach(set.scale), cam } : undefined, amenity);
   const context: BuildContext = {
     cam, target, z: s.zones, set, style, box, vary: s.vary, occ, ground: new Ground(town), laid: new Footprints(), plazas: town.plazas.slice(0, s.squares),
-    parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, amenity, fit, graph: s.graph,
+    parks: town.green, paths: s.paths, ways: s.ways, cores: s.cores, mmPerMetre: 1000 / set.scale, pins, homes: s.homes, schoolCatchments: [], amenity, fit, graph: s.graph,
   };
   const monuments = landmarks(blocks, context, town);
   // Car parks beside the places people drive to, now that they stand.
@@ -477,7 +477,7 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   // Trees round churchyards and cemeteries, pinned or the town's own, before the sites set aside for them count as built on.
   const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved || a.sitePin)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites), ...works];
-  // Crossings at school gates, bus stops and park gates, and lights near fire stations and hospitals, on a copy of the street plan's.
+  // Crossing requests from school centres, bus stops and park gates, and lights near fire stations and hospitals, on a copy of the street plan's.
   if (town.controls) {
     const amount = ctx.amenity ?? (() => 1);
     const wanted = (x: number, y: number) => !leftOut(ctx.vary(x, y, 14221), amount(x, y));

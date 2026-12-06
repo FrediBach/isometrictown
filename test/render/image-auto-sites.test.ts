@@ -76,6 +76,8 @@ describe("the town's own sites", () => {
     expect(s.pins).toEqual({ [school.id]: true });
     expect(Object.keys(facilities(s))).toEqual(['school']);
     expect(count(facilities(s), 'school')).toBe(1);
+    expect(s.town.buildings.filter(b => b.school).map(b => b.school!.pinId)).toEqual([school.id]);
+    expect(s.schoolCatchments).toHaveLength(1);
   });
 
   test('a mask at Amenities 0 clears its own part of the picture, and only that', () => {

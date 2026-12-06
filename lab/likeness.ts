@@ -5,6 +5,9 @@
 import { imageFeatures } from './image-features';
 import { imageScene, plausibility, type Picture, type Scene } from '../src/image';
 import type { StationAttempt } from '../src/image-rail';
+import { centre } from '../src/image-check';
+import { toRing } from '../src/geo';
+import { activePins } from '../src/image-pins';
 import { TARGET_CELL } from '../src/image-read';
 import { blur, coverage, LABELS, likeness, oklab, toGamma, type Label, type Likeness } from '../src/image-tone';
 import { ZONES } from '../src/image-plan';
@@ -58,6 +61,8 @@ export type LikenessResult = {
   sitesAt: { kind: string; sx: number; sy: number }[];
   stationAttempts: StationAttempt[];
   stationMap?: string;
+  schools: ReturnType<typeof schoolReport>;
+  schoolMap?: string;
   farms: ReturnType<typeof farmReport>;
   farmMap?: string;
   /** The settlements in the plan, largest first: rank, homes, and whether they run off the plan. */
@@ -159,7 +164,9 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
   }
   const shares: Partial<Record<Label, number>> = {};
   for (const v of scene.zones.label) shares[LABELS[v]] = (shares[LABELS[v]] ?? 0) + 1 / scene.zones.label.length;
+  const schools = schoolReport(scene);
   return {
+    schools, schoolMap: schoolMap(scene, schools),
     picture: name,
     scale,
     svg,
@@ -338,4 +345,69 @@ function farmMap(scene: Scene): string | undefined {
 </svg><text x="${dx + 6}" y="${dy + 135}" font-family="sans-serif" font-size="12">Yard ${i + 1} · gap ${metres.toFixed(1)} m</text>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * 160} ${Math.ceil(farms.length / cols) * 145}"><title>Gaps from fitted farmyards to their selected lanes</title><rect width="100%" height="100%" fill="white"/>${panels.join('')}</svg>`;
+}
+
+/** Match the radial allocation at its exact siting point, retaining reservations that never became schools. */
+function schoolReport(scene: Scene) {
+  const allocations = new Map(scene.schoolCatchments.map(c => [c.site.join(','), c]));
+  const requests = new Map((scene.town.controls?.crossings ?? []).filter(c => c.requestedAt).map(c => [c.requestedAt!.join(','), [c.x, c.y]]));
+  const placed = scene.town.buildings.flatMap(b => {
+    const site = b.school;
+    if (!site) return [];
+    const footprint = b.shape[0].pts, middle = centre(footprint);
+    const key = (site.host === 'lot' ? centre(site.yard) : middle).join(',');
+    const catchment = allocations.get(key) ?? null;
+    allocations.delete(key);
+    const path = site.host === 'street' ? site.footway : null;
+    let footwayEndGapMetres: number | null = null;
+    if (site.host === 'street' && path) {
+      let gap = Infinity;
+      for (let k = 0; k + 3 < site.street.length; k += 2)
+        gap = Math.min(gap, toRing(path[2], path[3], site.street.slice(k, k + 4)));
+      footwayEndGapMetres = gap;
+    }
+    return [{ ...site, footprint, catchment, footwayEndGapMetres, crossingAdded: requests.get(middle.join(',')) ?? null }];
+  });
+  const omittedPins = activePins(scene.set.imagePins).filter(p => p.kind === 'school' && !placed.some(s => s.pinId === p.id)).map(p => p.id);
+  return { placed, omittedPins, unbuiltCatchments: [...allocations.values()] };
+}
+
+/** Project each school's own ground, associated facilities and the crossing its centre requested. */
+function schoolMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>): string | undefined {
+  if (!placed.length) return;
+  const cols = Math.min(4, placed.length);
+  const panels = placed.map((s, i) => {
+    const elements: string[] = [], points: number[][] = [];
+    const shape = (pts: number[] | null, colour: string, polygon: boolean) => {
+      if (!pts) return;
+      const q = project(scene, pts);
+      points.push(...q);
+      const tag = polygon ? 'polygon' : 'polyline';
+      elements.push(`<${tag} points="${q.join(' ')}" fill="${polygon ? colour : 'none'}" stroke="${colour}" stroke-width="${scene.cam.s}"/>`);
+    };
+    const dot = (at: number[] | null, colour: string) => {
+      if (!at) return;
+      const [p] = project(scene, at);
+      points.push(p);
+      elements.push(`<circle cx="${p[0]}" cy="${p[1]}" r="${2 * scene.cam.s}" fill="${colour}"/>`);
+    };
+    shape(s.yard, '#e3dfd2', true);
+    if (s.host === 'lot') shape(s.frontage, '#888', false);
+    else {
+      points.push(...project(scene, s.street.slice(s.segmentOffset, s.segmentOffset + 4)));
+      elements.push(`<polyline points="${project(scene, s.street).join(' ')}" fill="none" stroke="#888" stroke-width="${scene.cam.s}"/>`);
+    }
+    shape(s.footprint, '#555', true);
+    if (s.host === 'lot') shape(s.pitch, '#709365', true);
+    else {
+      shape(s.footway, '#3676a0', false);
+      dot(s.entrance, '#3676a0');
+    }
+    dot(s.crossingAdded, '#bb452b');
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1]), pad = 5 * scene.cam.s;
+    const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad;
+    const dx = i % cols * 180, dy = Math.floor(i / cols) * 138;
+    return `<svg x="${dx}" y="${dy}" width="174" height="110" viewBox="${x} ${y} ${Math.max(...xs) + pad - x} ${Math.max(...ys) + pad - y}">${elements.join('')}</svg><text x="${dx + 4}" y="${dy + 127}">School ${i + 1} · ${s.catchment ? Math.round(s.catchment.homes) + ' homes' : 'no allocation'}</text>`;
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * 180} ${Math.ceil(placed.length / cols) * 138}" font-family="sans-serif" font-size="12"><title>School grounds and assigned homes</title><rect width="100%" height="100%" fill="white"/>${panels.join('')}</svg>`;
 }

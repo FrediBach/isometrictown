@@ -320,7 +320,7 @@ export function crossingsAt(ways: readonly Way[], crossings: Controls['crossings
       }
     }
     if (!best || !onSheet(...best) || out.some((c) => Math.hypot(c.x - best![0], c.y - best![1]) < NEED_APART)) continue;
-    out.push({ x: best[0], y: best[1], kind: 'zebra' });
+    out.push({ x: best[0], y: best[1], kind: 'zebra', requestedAt: [px, py] });
   }
   return out;
 }

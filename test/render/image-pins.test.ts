@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { imageScene, plausibility } from '@/image';
+import { toRing } from '@/geo';
 import { newPin, pinReach, type ImagePin, type PinKindId } from '@/image-pins';
 import { labelAt } from '@/image-zones';
 import { LABELS } from '@/image-tone';
@@ -99,6 +100,15 @@ describe('pins', () => {
       const p = pin(kind, x, 0.5);
       const s = imageScene(pic, { ...base, imagePins: [p] });
       expect(s.pins).toEqual({ [p.id]: true });
+      if (kind === 'school') {
+        const building = s.town.buildings.find(b => b.school?.pinId === p.id)!;
+        const site = building.school!;
+        expect(site.host).toBe('street');
+        if (site.host === 'street') {
+          expect(toRing(...site.entrance, building.shape[0].pts)).toBeCloseTo(0);
+          expect(s.town.ways.map(w => w.pts)).toContainEqual(site.street);
+        }
+      }
       expect(plausibility(s.town)).toEqual([]);
     }
   });

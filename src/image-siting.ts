@@ -238,6 +238,9 @@ export const edgeAt = (h: Homes, x: number, y: number) => {
   return c < 0 ? 0 : h.edge[c];
 };
 
+/** Homes assigned at a site, with the furthest credited cell centre in local metres. */
+export type Catchment = { site: [number, number]; radius: number | null; capacity: number | null; homes: number; furthestHomeCell: [number, number] | null };
+
 /**
  * Homes not yet served by a site of some kind, to tell how many homes a new site would serve.
  * Sites are added as they are chosen, pins first. A site serves the homes within its reach,
@@ -249,7 +252,7 @@ export class Coverage {
   /** Running sums of `open`, rebuilt after each site, so a site's catchment is summed in four lookups. */
   private sums: Float64Array | null = null;
   /** Only homes that show count with `seen`, so sites go where they serve what the drawing shows. */
-  constructor(private h: Homes, seen = false) {
+  constructor(private h: Homes, seen = false, private record?: Catchment[]) {
     this.open = Float32Array.from(h.homes, (v, c) => (seen && !h.view[c] ? 0 : v));
   }
   private table(): Float64Array {
@@ -305,13 +308,17 @@ export class Coverage {
       }
     }
     cells.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    let left = most;
+    let left = most, assigned = 0, last = -1;
     for (const [, c] of cells) {
       if (left <= 0) break;
       const take = Math.min(left, this.open[c]);
       this.open[c] -= take;
       left -= take;
+      assigned += take;
+      last = c;
     }
+    this.record?.push({ site: [x, y], radius: Number.isFinite(r) ? r : null, capacity: Number.isFinite(most) ? most : null, homes: assigned,
+      furthestHomeCell: last < 0 ? null : [h.x0 + (last % h.W + 0.5) * h.cell, h.y0 + (Math.floor(last / h.W) + 0.5) * h.cell] });
     this.sums = null;
   }
   /** The homes of a settlement that no site serves yet. */

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { amenityFactor, choose, Coverage, homesOf, rankOf, settlementAt, settlementNear, Supply } from '@/image-siting';
+import { amenityFactor, choose, Coverage, homesOf, rankOf, settlementAt, settlementNear, Supply, type Catchment } from '@/image-siting';
 import { LABELS, type Label } from '@/image-tone';
 import type { Zones } from '@/image-zones';
 
@@ -85,10 +85,13 @@ test('coverage counts each home once, however many sites reach it', () => {
 
 test('a site serves the nearest homes first, up to as many as one serves', () => {
   const h = homesOf(plan(100, 100, () => 'suburb'));
-  const cover = new Coverage(h);
+  const record: Catchment[] = [];
+  const cover = new Coverage(h, false, record);
   const all = cover.gain(200, 200, 1000);
   cover.serve(200, 200, 1000, 40);
   expect(cover.gain(200, 200, 1000)).toBeCloseTo(all - 40);
+  expect(record).toMatchObject([{ site: [200, 200], radius: 1000, capacity: 40, homes: 40 }]);
+  expect(record[0].furthestHomeCell).not.toBeNull();
   // What it served lies round it, not spread over its whole reach.
   expect(cover.gain(200, 200, 25)).toBe(0);
   expect(cover.gain(50, 50, 25)).toBeGreaterThan(0);
