@@ -35,7 +35,7 @@ function cornerSegment(terminal: Segment, junction: Point, corner: Point, offset
   return null;
 }
 
-/** Trace a frontage-to-gate walk with at most one marked crossing or one turn at a shared street end. */
+/** Trace a frontage-to-gate walk with at most one marked crossing and one turn at a shared street end. */
 export function schoolPavements(town: Town) {
   const segments: Segment[] = [], ways = new Index(), buildings = new Footprints(), shores = new Index();
   const streams = new Ground({ ...empty(), streams: town.streams });
@@ -85,7 +85,7 @@ export function schoolPavements(town: Town) {
       // those overlapping end caps, up to the first vertex clear of the crossing.
       let first = crossed?.k ?? -1, last = first;
       if (crossed) {
-        const p = way.pts, radius = way.width / 2;
+        const p = crossed.way.pts, radius = crossed.way.width / 2;
         while (first > 0 && toRing(p[first], p[first + 1], path) <= radius) first -= 2;
         while (last + 4 < p.length && toRing(p[last + 2], p[last + 3], path) <= radius) last += 2;
       }
@@ -96,7 +96,7 @@ export function schoolPavements(town: Town) {
         if (other === crossed) continue;
         const [x, y, u, v] = other.line;
         if (meet(...a, ...b, x, y, u, v)) return true;
-        if (crossed && other.way === way && other.k >= first && other.k <= last) continue;
+        if (crossed && other.way === crossed.way && other.k >= first && other.k <= last) continue;
         const gap = Math.min(toRing(...a, other.line), toRing(...b, other.line), toRing(x, y, path), toRing(u, v, path));
         if (gap <= other.way.width / 2) return true;
       }
@@ -133,18 +133,26 @@ export function schoolPavements(town: Town) {
       for (let k = 2; k < points.length; k += 2) metres += Math.hypot(points[k] - points[k - 2], points[k + 1] - points[k - 1]);
       return { metres, points };
     };
-    // Check the crossing and its walk to the gate once for all homes served by this school.
-    const routes = (crossings.get(way) ?? []).flatMap(({ segment, crossing }) => {
-      const [nx, ny] = normal(segment.way, segment.k), { x, y } = crossing;
-      const near: Point = [x - sign * offset * nx, y - sign * offset * ny];
-      const far: Point = [x + sign * offset * nx, y + sign * offset * ny];
-      if (blocked(near, far, segment)) return [];
-      const tail = along(far, segment, end, host, sign);
-      return tail ? [{ segment, crossing, near, tail }] : [];
-    });
+    // Each destination keeps a checked walk from its pavement point to the gate.
+    type Destination = { segment: Segment; side: number; point: Point; tail: number[]; crossing?: Crossing; junction?: Point };
+    const acrossTo = (target: Destination): Destination[] => {
+      const road = target.segment.way, offset = target.side * offsetOf(road);
+      return (crossings.get(road) ?? []).flatMap(({ segment, crossing }) => {
+        const [nx, ny] = normal(road, segment.k), { x, y } = crossing;
+        const near: Point = [x - offset * nx, y - offset * ny];
+        const far: Point = [x + offset * nx, y + offset * ny];
+        if (blocked(near, far, segment)) return [];
+        const path = along(far, segment, target.point, target.segment, target.side);
+        if (!path) return [];
+        return [{ segment, side: -target.side, point: near, crossing, junction: target.junction,
+          tail: [...near, x, y, ...path, ...target.tail.slice(2)] }];
+      });
+    };
+    const gateEnd: Destination = { segment: host, side: sign, point: end, tail: [...end, ...gate] };
+    const schoolEnds = [gateEnd, ...acrossTo(gateEnd)];
+    const destinations = new Map<Way, Destination[]>([[way, schoolEnds]]);
     // Meet the two pavement lines inside the corner. Both feet of the perpendiculars
     // must fall on the actual street ends, so extending a short arm cannot invent a turn.
-    const turns = new Map<Way, { arm: Segment; side: number; corner: Point; junction: Point; tail: number[] }[]>();
     for (const endIndex of [0, way.pts.length - 2]) {
       const junction: Point = [way.pts[endIndex], way.pts[endIndex + 1]];
       const arms = ways.at(...junction).map(i => segments[i]).filter(s => hasPavement(s.way) &&
@@ -157,47 +165,36 @@ export function schoolPavements(town: Town) {
         if (arm.way === way) continue;
         const m = normal(arm.way, arm.k), det = n[0] * m[1] - n[1] * m[0];
         if (Math.abs(det) < EPS) continue;
-        for (const side of [-1, 1]) {
-          const a = sign * offset, b = side * offsetOf(arm.way);
+        for (const target of schoolEnds) for (const side of [-1, 1]) {
+          const a = target.side * offset, b = side * offsetOf(arm.way);
           const corner: Point = [junction[0] + (a * m[1] - b * n[1]) / det, junction[1] + (b * n[0] - a * m[0]) / det];
           const homeEnd = cornerSegment(arm, junction, corner, Math.abs(b));
           const schoolEnd = cornerSegment(terminal, junction, corner, offset);
           if (!homeEnd || !schoolEnd) continue;
-          const tail = along(corner, schoolEnd, end, host, sign);
-          if (!tail) continue;
-          const list = turns.get(arm.way) ?? [];
-          list.push({ arm: homeEnd, side, corner, junction, tail });
-          turns.set(arm.way, list);
+          const path = along(corner, schoolEnd, target.point, target.segment, target.side);
+          if (!path) continue;
+          const turn = { segment: homeEnd, side, point: corner, junction, crossing: target.crossing,
+            tail: [...path, ...target.tail.slice(2)] };
+          const list = destinations.get(arm.way) ?? [];
+          list.push(turn);
+          if (!turn.crossing) list.push(...acrossTo(turn));
+          destinations.set(arm.way, list);
         }
       }
     }
     return (front: Point, centre: Point): PavementWalk | null => {
-      const origins = ways.at(...centre).map(i => segments[i]).filter(s => (s.way === way || turns.has(s.way)) && toRing(...centre, s.line) <= EPS);
+      const origins = ways.at(...centre).map(i => segments[i]).filter(s => destinations.has(s.way) && toRing(...centre, s.line) <= EPS);
       if (origins.length !== 1) return null;
       const origin = origins[0], start = join(front, centre, origin);
       if (!start || blockedApproach(front, start)) return null;
       const homeSign = Math.sign(side(front, origin, normal(origin.way, origin.k)));
-      if (origin.way !== way) {
-        let best: PavementWalk | null = null;
-        for (const turn of turns.get(origin.way) ?? []) {
-          if (turn.side !== homeSign) continue;
-          const path = along(start, origin, turn.corner, turn.arm, homeSign);
-          if (!path) continue;
-          const walk = measure([...front, ...path, ...turn.tail.slice(2), ...gate]);
-          if (!best || walk.metres < best.metres) best = { ...walk, junction: turn.junction };
-        }
-        return best;
-      }
-      if (homeSign === sign) {
-        const path = along(start, origin, end, host, sign);
-        return path && measure([...front, ...path, ...gate]);
-      }
       let best: PavementWalk | null = null;
-      for (const { segment, crossing, near, tail } of routes) {
-        const path = along(start, origin, near, segment, homeSign);
+      for (const target of destinations.get(origin.way) ?? []) {
+        if (target.side !== homeSign) continue;
+        const path = along(start, origin, target.point, target.segment, homeSign);
         if (!path) continue;
-        const walk = measure([...front, ...path, crossing.x, crossing.y, ...tail, ...gate]);
-        if (!best || walk.metres < best.metres) best = { ...walk, crossing };
+        const walk = measure([...front, ...path, ...target.tail.slice(2)]);
+        if (!best || walk.metres < best.metres) best = { ...walk, crossing: target.crossing, junction: target.junction };
       }
       return best;
     };

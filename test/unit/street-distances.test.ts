@@ -131,3 +131,20 @@ test('a pavement turns on a shared clear corner between streets of different wid
   home.pts = [0, -10, 0, 80];
   expect(walk()).toBeNull();
 });
+
+test('a school walk can cross before or after turning, with at most one marked crossing', () => {
+  const town = empty();
+  town.ways.push({ kind: 'road', cls: 'minor', width: 6, pts: [0, 80, 0, 31, 0, 29, 0, 0] },
+    { kind: 'road', cls: 'minor', width: 10, pts: [0, 0, 100, 0] });
+  const homeCross = { x: 0, y: 30, kind: 'zebra' as const };
+  const schoolCross = { x: 60, y: 0, kind: 'signals' as const };
+  town.controls = { signals: [], crossings: [homeCross, schoolCross] };
+  const walk = (homeX: number, gateY: number) => schoolPavements(town)({ access: 'clear', outcome: 'near junction',
+    school: [50, gateY], from: [50, gateY], streetPoint: [50, 0] })?.([homeX, 40], [0, 40]);
+  expect(walk(-7, 10)).toMatchObject({ junction: [0, 0], crossing: homeCross });
+  expect(walk(7, -10)).toMatchObject({ junction: [0, 0], crossing: schoolCross });
+  expect(walk(-7, -10)).toBeNull();
+  town.ways.push({ kind: 'rail', cls: 'rail', width: 1, pts: [-1, 29, -1, 31] });
+  expect(walk(-7, 10)).toBeNull();
+  expect(walk(7, -10)?.crossing).toEqual(schoolCross);
+});
