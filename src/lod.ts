@@ -117,6 +117,8 @@ export const LOD = {
   quarryJoint: { m: 5, mm: 1.3, what: 'Fractures in exposed quarry faces: smaller face dimension' },
   farmyard: { m: 5, mm: 1, what: 'Silos and stacks in farmyards' },
   port: { m: 12, mm: 1.44, what: 'Quayside cranes and containers' },
+  attraction: { m: 18, mm: 1.6, what: 'Visitor attractions: height' },
+  attractionDetail: { m: 2.4, mm: 1.25, what: 'Visitor attractions: sail lattice, gondolas and roof trim' },
   fountain: { m: 4, mm: 1.2, what: 'Fountains and statues on squares' },
   busStop: { m: 3, mm: 1.2, what: 'Bus shelters' },
   fuel: { m: 12, mm: 3, what: 'Petrol station canopies' },

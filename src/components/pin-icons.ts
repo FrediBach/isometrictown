@@ -1,5 +1,5 @@
 import {
-  AmphoraIcon, AnchorIcon, BusFrontIcon, CastleIcon, ChurchIcon, CircleDotIcon, CitrusIcon, CrossIcon, DropletIcon, DropletsIcon, EllipsisVerticalIcon, FactoryIcon, FlameIcon, Flower2Icon,
+  FanIcon, FerrisWheelIcon, Music2Icon, TentTreeIcon, AmphoraIcon, AnchorIcon, BusFrontIcon, CastleIcon, ChurchIcon, CircleDotIcon, CitrusIcon, CrossIcon, DropletIcon, DropletsIcon, EllipsisVerticalIcon, FactoryIcon, FlameIcon, Flower2Icon,
   FootprintsIcon, FuelIcon, GoalIcon, GrapeIcon, Grid2x2Icon, HospitalIcon, LandmarkIcon, RefreshCcwIcon,
   MountainIcon, PickaxeIcon, PlaneIcon, RouteIcon, SchoolIcon, ShipIcon, SignpostIcon, ShrubIcon, SproutIcon, SquareParkingIcon, StoreIcon, TentIcon, ToyBrickIcon, TractorIcon, TrainFrontIcon, TrainTrackIcon, TreePineIcon, TreesIcon,
   DicesIcon, UmbrellaIcon, VolleyballIcon, WavesIcon, WavesLadderIcon, WheatIcon,
@@ -8,6 +8,10 @@ import type { PinKindId } from '../image-pins';
 
 /** The symbol each kind of pin shows in the panel and over the preview. */
 export const PIN_ICONS: Record<PinKindId, typeof ChurchIcon> = {
+  circus: TentIcon,
+  windmill: FanIcon,
+  ferrisWheel: FerrisWheelIcon,
+  bandstand: Music2Icon,
   castle: CastleIcon,
   fountain: DropletsIcon,
   statue: AmphoraIcon,
@@ -33,7 +37,7 @@ export const PIN_ICONS: Record<PinKindId, typeof ChurchIcon> = {
   basketball: VolleyballIcon,
   track: RouteIcon,
   pool: WavesLadderIcon,
-  campsite: TentIcon,
+  campsite: TentTreeIcon,
   road: SignpostIcon,
   rail: TrainTrackIcon,
   station: TrainFrontIcon,

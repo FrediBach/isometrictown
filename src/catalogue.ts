@@ -632,6 +632,30 @@ const ENTRIES_BY_HAND: Entry[] = [
     strokes: ['streets:plazas'],
   },
   {
+    id: 'circus', group: 'land', name: 'Circus', source: ['invented'],
+    what: 'A twin-peaked big top with sewn canvas panels and pennants.',
+    how: 'An image pin reserves a clear plot near the chosen point before the surrounding houses go up.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/circus'],
+  },
+  {
+    id: 'windmill', group: 'land', name: 'Windmill', source: ['invented'],
+    what: 'A tapered tower mill with a pointed cap and four lattice sails.',
+    how: 'An image pin reserves a clear plot near the chosen point before the surrounding houses go up.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/windmill'],
+  },
+  {
+    id: 'ferrisWheel', group: 'land', name: 'Ferris wheel', source: ['invented'],
+    what: 'A spoked observation wheel with hanging gondolas on two trestles.',
+    how: 'An image pin reserves a clear plot near the chosen point before the surrounding houses go up.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/ferrisWheel'],
+  },
+  {
+    id: 'bandstand', group: 'land', name: 'Bandstand', source: ['invented'],
+    what: 'An octagonal park bandstand with an open colonnade and a bell-shaped roof.',
+    how: 'An image pin reserves a clear plot near the chosen point before the surrounding houses go up.',
+    needs: ['ground'], lod: ['attraction', 'attractionDetail'], strokes: ['ground/bandstand'],
+  },
+  {
     id: 'fountains',
     group: 'streets',
     name: 'Fountains and statues',

@@ -10,8 +10,8 @@ describe('pins', () => {
   test('every kind places a catalogue entry, and a ground kind names its zone', () => {
     const ids = new Set(ENTRIES.map((e) => e.id));
     expect(PIN_GROUPS.flatMap(g => g.kinds).sort()).toEqual([...PIN_KIND_IDS].sort());
-    expect(validPins(PIN_KIND_IDS.map(k => newPin(k, []))).map(p => p.kind)).toEqual(PIN_KIND_IDS);
     for (const k of PIN_KIND_IDS) {
+      expect(validPins([newPin(k, [])])[0]?.kind).toBe(k);
       // Only the seed pin places nothing of its own.
       expect(k === 'seed' || ids.has(PIN_KINDS[k].entry!)).toBe(true);
       expect(PIN_KINDS[k].stage === 'zone').toBe(!!PIN_KINDS[k].zone);

@@ -44,6 +44,10 @@ export type PinKindId = keyof typeof kinds;
 const CROP_HINT = 'Try a larger circle or a different field. When two crops claim the same parcel, the later pin chooses its crop.';
 
 const kinds = {
+  circus: { label: 'Circus', entry: 'circus', stage: 'build', host: 'park', note: 'A twin-peaked big top with sewn canvas panels and pennants.', hint: 'Try a park or an open plot with room between paths and streets.' },
+  windmill: { label: 'Windmill', entry: 'windmill', stage: 'build', host: 'park', note: 'A tapered tower mill with a pointed cap and four lattice sails.', hint: 'Try a park or an open plot with room between paths and streets.' },
+  ferrisWheel: { label: 'Ferris wheel', entry: 'ferrisWheel', stage: 'build', host: 'park', note: 'A spoked observation wheel with hanging gondolas on two trestles.', hint: 'Try a park or an open plot with room between paths and streets.' },
+  bandstand: { label: 'Bandstand', entry: 'bandstand', stage: 'build', host: 'park', note: 'An octagonal park bandstand with an open colonnade and a bell-shaped roof.', hint: 'Try a park or an open plot with room between paths and streets.' },
   castle: { label: 'Castle keep', entry: 'castles', stage: 'site', note: 'A freestanding keep with battlements on a dry plot.', hint: 'Try open ground beside a street, path or park.' },
   fountain: { label: 'Fountain', entry: 'fountains', stage: 'site', host: 'square', note: 'A fountain on a square. Select a square pin first to place it there, or choose a site for a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
   statue: { label: 'Statue', entry: 'fountains', stage: 'site', host: 'square', note: 'A statue on a plinth. It can stand on the selected square or on a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
@@ -95,9 +99,19 @@ const kinds = {
 export const PIN_KINDS: Record<PinKindId, PinKind> = kinds;
 export const PIN_KIND_IDS = Object.keys(PIN_KINDS) as PinKindId[];
 
+/** Highest point of each hand-placed attraction in metres, including finials and pennants. */
+export const ATTRACTION_HEIGHT = { circus: 17, windmill: 22, ferrisWheel: 34, bandstand: 10 } as const;
+/** A freestanding attraction for which a pin reserves an open plot. */
+export type AttractionKind = keyof typeof ATTRACTION_HEIGHT;
+/** Whether this site uses one of the hand-placed attraction models. */
+export function isAttraction(kind: string): kind is AttractionKind {
+  return Object.hasOwn(ATTRACTION_HEIGHT, kind);
+}
+
 /** The groups the panel lists the kinds in. */
 export const PIN_GROUPS: { caption: string; kinds: PinKindId[] }[] = [
-  { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire', 'castle', 'fountain', 'statue', 'cemetery'] },
+  { caption: 'Landmarks', kinds: ['worship', 'townhall', 'school', 'hospital', 'fire', 'castle', 'cemetery'] },
+  { caption: 'Attractions', kinds: ['circus', 'windmill', 'ferrisWheel', 'bandstand', 'statue', 'fountain'] },
   { caption: 'Streets and shops', kinds: ['roundabout', 'signals', 'crossing', 'bus', 'fuel', 'parking', 'shop'] },
   { caption: 'Recreation', kinds: ['playground', 'football', 'tennis', 'basketball', 'track', 'pool', 'campsite'] },
   { caption: 'Work and transport', kinds: ['road', 'rail', 'station', 'harbour', 'ferry', 'airfield', 'chimney', 'quarry', 'farm'] },

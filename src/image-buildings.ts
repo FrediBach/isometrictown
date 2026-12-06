@@ -6,7 +6,7 @@
  * blocks don't reach (dead ends, the town's outer edge) get buildings set along them.
  */
 import { nearestOn, pointInRing, ringArea, toRing } from './geo';
-import { apart, civicSites, leftOut, parishChurch, RESIDENTIAL, siteGround, streetView } from './image-amenities';
+import { apart, civicSites, leftOut, parishChurch, RESIDENTIAL, printableSite, siteGround, streetView } from './image-amenities';
 import { CORNER, frontage, lotDepth, lotRing, merge, Occupancy, onLot, pavementOf, ROWS, strip, type Block, type Lot, type Vary } from './image-blocks';
 import { centre, containsSite, Footprints, Index, ringsMeet, simpleFootprint, type Ground } from './image-check';
 import { footprintAtDensity, vacant, type PlotDensity } from './image-density';
@@ -833,15 +833,6 @@ function buildSite(site: Site, use: SiteUse, c: BuildContext, town: Town, pinId:
   town.tagged.push({ x: cx, y: cy, building: plan.building, roof: plan.roof, from: 'image' });
   if (plan.poi) town.pois.push({ x: cx, y: cy, cls: plan.poi, sub: plan.poi === 'town_hall' ? 'townhall' : plan.poi });
   return [cx, cy];
-}
-
-/** Whether the base and top of the whole landmark print on the same panel. */
-function printableSite(cam: Camera, ring: number[], height: number): boolean {
-  const panel = cam.panelAtGround(ring[0], ring[1]);
-  if (panel < 0) return false;
-  for (let k = 0; k < ring.length; k += 2)
-    if (cam.panelAtGround(ring[k], ring[k + 1]) !== panel || cam.sy(ring[k], ring[k + 1], height) < cam.panels[panel][1]) return false;
-  return true;
 }
 
 /** A basin or plinth fits inside one pedestrian square, apart from paths and other monuments (but `self`, being moved). */

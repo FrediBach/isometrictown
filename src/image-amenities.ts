@@ -1,4 +1,5 @@
 /** Civic buildings, parking and neighbourhood amenities for the shared renderer in a fictional town. */
+import type { Camera } from './camera';
 import { pointInRing, ringArea, toRing } from './geo';
 import type { BuildContext, Built } from './image-buildings';
 import { lotRing, type Block, type Occupancy } from './image-blocks';
@@ -6,7 +7,7 @@ import { toneAt, type Target } from './image-read';
 import { centre, containsSite, Footprints, Index, inShape, overlapsSite } from './image-check';
 import { labelAt, type Zones } from './image-zones';
 import { BUILT, type Label, type SiteLook } from './image-tone';
-import { pinReach, pinsAt, type PinKindId, type PlacedPin } from './image-pins';
+import { ATTRACTION_HEIGHT, isAttraction, pinReach, pinsAt, type AttractionKind, type PinKindId, type PlacedPin } from './image-pins';
 import { choose, Coverage, edgeAt, settlementNear, type Settlement } from './image-siting';
 import { fieldGround, fitOf, PLAIN } from './image-cues';
 import { pathLength, walk } from './streets';
@@ -210,7 +211,7 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
     const ax = x + ux * entry, ay = y + uy * entry;
     const ex = ax + ux * 24, ey = ay + uy * 24;
     if (chosen) {
-      if (!onSheet(placement?.cam, yard) || !suitable?.(yard) || anchors?.avoid.touches(yard) || anchors?.avoid.touches(driveway)) return false;
+      if (!printableSite(placement?.cam, yard) || !suitable?.(yard) || anchors?.avoid.touches(yard) || anchors?.avoid.touches(driveway)) return false;
       // Ground tests roads to their full radius beyond each end of the centreline.
       if (anchors && (anchors.avoid.touchesDisc(x, y, drivewayWidth / 2) || anchors.avoid.touchesDisc(ax, ay, aisleWidth / 2) ||
         anchors.avoid.touchesDisc(ex, ey, aisleWidth / 2))) return false;
@@ -258,10 +259,10 @@ export function parkingSites(town: Town, z: Zones, occ: Occupancy, vary: BuildCo
 /** Half the length and breadth of each kind of site, m, with room beyond the markings: the largest each tries. */
 export const SITE_SIZE = {
   football: [29, 19], tennis: [13, 7], basketball: [15, 8.5], track: [45, 22], playground: [7, 4], pool: [12.5, 6.25],
-  cemetery: [14, 10],
+  cemetery: [14, 10], circus: [19, 14], windmill: [12, 8], ferrisWheel: [18, 9], bandstand: [8, 7],
 } as const;
 
-type SiteKind = keyof typeof SITE_SIZE;
+type SiteKind = Exclude<keyof typeof SITE_SIZE, AttractionKind>;
 type Site = { x: number; y: number; ux: number; uy: number };
 type Verge = Site & { way: Way; mx: number; my: number; side: number; distance: number };
 type AmenityContext = Pick<BuildContext, 'vary' | 'ground' | 'laid' | 'z' | 'cores' | 'pins' | 'amenity' | 'homes'> & Partial<Pick<BuildContext, 'cam' | 'style' | 'target' | 'fit' | 'graph' | 'plazas'>> & {
@@ -298,12 +299,13 @@ function besidePin(ways: Way[], pin: { x: number; y: number }, reach: number, ac
   return sites.sort((a, b) => a.distance - b.distance);
 }
 
-/** Whether the entire ground footprint fits on the drawing. */
-function onSheet(cam: AmenityContext['cam'], ring: number[]): boolean {
+/** Whether the base and top of the whole landmark print on the same panel. */
+export function printableSite(cam: Camera | undefined, ring: number[], height = 0): boolean {
   if (!cam) return true;
   const panel = cam.panelAtGround(ring[0], ring[1]);
   if (panel < 0) return false;
-  for (let k = 2; k < ring.length; k += 2) if (cam.panelAtGround(ring[k], ring[k + 1]) !== panel) return false;
+  for (let k = 0; k < ring.length; k += 2)
+    if (cam.panelAtGround(ring[k], ring[k + 1]) !== panel || (height > 0 && cam.sy(ring[k], ring[k + 1], height) < cam.panels[panel][1])) return false;
   return true;
 }
 
@@ -351,6 +353,7 @@ const SITE_AXES = Array.from({ length: 8 }, (_, i) => ({ ux: Math.cos(i * Math.P
  */
 function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pin: { x: number; y: number; kind: PinKindId; ux?: number; uy?: number }, reach: number,
     grounds: Footprints, suitable: (q: number[]) => boolean, [half, deep]: readonly [number, number], score?: (q: number[]) => number, keep = false): number[] | undefined {
+  const height = isAttraction(pin.kind) ? ATTRACTION_HEIGHT[pin.kind] : 0;
   const parks = pin.kind === 'cemetery' ? [] : town.green;
   const host = parks.find(a => inShape(a, pin.x, pin.y));
   const vicinity = new Index();
@@ -376,9 +379,11 @@ function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pi
     const axes = keep && first.length ? first : [...first, ...(s.ux === 1 && s.uy === 0 ? SITE_AXES : [s, ...SITE_AXES])];
     let best: number[] | undefined, most = -Infinity;
     for (const { ux, uy } of axes) {
+      // A narrow, end-on view hides the wheel, sails or twin peaks. Try the next heading or plot.
+      if (height && cam && Math.abs(ux * cam.cb - uy * cam.sb) < 0.72) continue;
       const q = corners({ cx: s.x, cy: s.y, ux, uy, L: half * 2, w: deep * 2 });
       if (s.rank === 1 && !overlapsSite(host!, q)) continue;
-      if (!onSheet(cam, q) || laid.touches(q) || grounds.touches(q) || !suitable(q) || ground.crossesStream(q)) continue;
+      if (!printableSite(cam, q, height) || laid.touches(q) || grounds.touches(q) || !suitable(q) || ground.crossesStream(q)) continue;
       if (s.rank === 1 || !s.park || containsSite(s.park, q)) {
         if (!score) return q;
         const v = score(q);
@@ -397,7 +402,7 @@ function findPinnedSite(town: Town, { z, ground, laid, cam }: AmenityContext, pi
  * Give the shared renderer the site boundary and, for a court, the particular sport it marks: for a
  * pin, or set aside by the town before the houses (`reserve`), or laid out among them.
  */
-function addSite(town: Town, kind: SiteKind, q: number[], x: number, y: number, pin?: string, reserve = false): void {
+function addSite(town: Town, kind: SiteKind | AttractionKind, q: number[], x: number, y: number, pin?: string, reserve = false): void {
   const cls = kind === 'pool' ? 'swimming_pool' : kind === 'football' || kind === 'basketball' || kind === 'tennis' ? 'pitch' : kind;
   town.landuse.push({ cls, shape: [{ pts: q, seam: new Uint8Array(4) }], ...(pin ? { sitePin: pin } : reserve ? { reserved: true } : {}) });
   if (cls === 'pitch') town.pois.push({ x, y, cls, sub: kind });
@@ -415,8 +420,14 @@ export function reserveSites(town: Town, ctx: AmenityContext, blocks: readonly B
   for (const b of town.buildings) grounds.add(b.shape[0].pts);
   for (const b of blocks) for (const l of b.lots) if (l.use) grounds.add(lotRing(l));
   for (const pin of requested) {
-    const kind = pin.kind as SiteKind;
-    const fit = (size: readonly [number, number]) => findPinnedSite(town, ctx, pin, reach, grounds, suitable, size);
+    const kind = pin.kind as keyof typeof SITE_SIZE;
+    const cam = ctx.cam;
+    // Leave a little depth visible behind the front of the attraction.
+    const heading = isAttraction(kind) && cam ? {
+      ...pin, ux: cam.cb * Math.cos(0.38) + cam.sb * Math.sin(0.38),
+      uy: -cam.sb * Math.cos(0.38) + cam.cb * Math.sin(0.38),
+    } : pin;
+    const fit = (size: readonly [number, number]) => findPinnedSite(town, ctx, heading, reach, grounds, suitable, size);
     // A small-sided pitch fits between streets where the larger neighbourhood ground cannot.
     const q = fit(SITE_SIZE[kind]) ?? (kind === 'football' ? fit([21, 14]) : undefined);
     if (!q) continue;
@@ -845,7 +856,7 @@ function townFuel(town: Town, ctx: AmenityContext, reserved: Footprints, rough: 
       if (!spaced(s.x, s.y) || label === 'old' || label === 'water') continue;
       if (ground.under(s.x, s.y) || rough.some(a => inShape(a.shape, s.x, s.y))) continue;
       const q = corners({ cx: s.x, cy: s.y, ux: s.ux, uy: s.uy, L: site.length, w: site.width });
-      if (!onSheet(cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q)) continue;
+      if (!printableSite(cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q)) continue;
       reserved.add(q);
       laid.add(q);
       town.pois.push({ x: s.x, y: s.y, cls: 'fuel', sub: 'fuel', pinAxis: [s.ux, s.uy] });
@@ -892,7 +903,7 @@ function townCampsites(town: Town, ctx: AmenityContext, campGround: (x: number, 
     for (const s of sites) {
       if (!campGround(s.x, s.y)) continue;
       const q = corners({ cx: s.x, cy: s.y, ux: s.ux, uy: s.uy, L: site.length, w: site.width });
-      if (!onSheet(cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q) || ![0, 2, 4, 6].every(i => campGround(q[i], q[i + 1]))) continue;
+      if (!printableSite(cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q) || ![0, 2, 4, 6].every(i => campGround(q[i], q[i + 1]))) continue;
       reserved.add(q);
       laid.add(q);
       town.pois.push({ x: s.x, y: s.y, cls: 'campsite', sub: 'camp_site' });
@@ -976,7 +987,7 @@ function pinShop(town: Town, { ground, laid, cam }: AmenityContext, pin: PlacedP
     const tag = town.tagged[i], b = town.buildings[i];
     if (b.context || (tag.building !== 'terrace' && tag.building !== 'apartments' && tag.building !== 'house')) continue;
     const distance = Math.hypot(tag.x - pin.x, tag.y - pin.y);
-    if (distance >= reach || !inShape(b.shape, tag.x, tag.y) || !onSheet(cam, b.shape[0].pts)) continue;
+    if (distance >= reach || !inShape(b.shape, tag.x, tag.y) || !printableSite(cam, b.shape[0].pts)) continue;
     const way = ground.frontage(tag.x, tag.y, 25);
     if (way?.kind !== 'road' || way.bridge) continue;
     const ring = b.shape[0].pts;
@@ -1205,7 +1216,7 @@ export function amenitiesOf(town: Town, ctx: AmenityContext, reservedSites = res
       }
       // Keep the whole canopy or shelter clear, or a patch of meadow for the first camp pitches.
       const q = corners({ cx: x, cy: y, ux, uy, L: site.length, w: site.width });
-      if (!onSheet(ctx.cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q)) continue;
+      if (!printableSite(ctx.cam, q) || !ground.clear(q) || laid.touches(q) || reserved.touches(q)) continue;
       if (p.kind === 'campsite' && ![0, 2, 4, 6].every(i => campGround(q[i], q[i + 1]))) continue;
       if (!visible(x, y, p.kind === 'fuel' ? 4 : 1.5)) continue;
       if (!spaced(p.kind, x, y, site.spacing)) continue;

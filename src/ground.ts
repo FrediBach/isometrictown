@@ -1,3 +1,4 @@
+import { isAttraction } from './image-pins';
 import { newSolid, prism, type Build, type Solid } from './buildings';
 import { REF_NIB } from './camera';
 import { pointInRing, ringArea, ringTest } from './geo';
@@ -120,8 +121,8 @@ export function planGround(B: Build, paper: Paper, town: Town): Ground {
   const sporty = town.landuse.filter((a) => a.cls === 'pitch' || a.cls === 'track');
   const centres = sporty.map((a) => bestRect(a.shape[0].pts).rect);
   for (const a of town.landuse) {
-    if (a.cls === 'playground' && a.sitePin) {
-      // Keep the trees and grass hatch off the play surface, as on the hard courts.
+    if (a.sitePin && (a.cls === 'playground' || isAttraction(a.cls))) {
+      // Keep the trees and grass hatch off the reserved surface, as on the hard courts.
       paper.fillMask(G.land, a.shape.map(r => r.pts), COURT);
       continue;
     }
