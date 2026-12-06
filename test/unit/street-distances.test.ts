@@ -96,3 +96,20 @@ test('a pavement can follow a bend on one street in either direction', () => {
   expect(walk?.metres).toBeCloseTo(back?.([57, 19], [60, 15])?.metres ?? 0);
   expect(forwards?.([10, -5], [10, 0])).toBeNull();
 });
+
+test('opposite pavement walks choose the shortest clear marked crossing on the fitted street', () => {
+  const town = empty();
+  town.ways.push({ kind: 'road', cls: 'minor', width: 6, pts: [0, 0, 59, 0, 61, 0, 160, 0] });
+  const walk = () => schoolPavements(town)({ access: 'clear', outcome: 'near crossing', school: [80, 14], from: [80, 10], streetPoint: [80, 0] })?.([20, -5], [20, 0]);
+  const near = { x: 60, y: 0, kind: 'signals' as const };
+  const far = { x: 110, y: 0, kind: 'zebra' as const };
+  town.controls = { signals: [], crossings: [far, near] };
+  expect(walk()).toMatchObject({ metres: 75, crossing: near });
+  // A separate railway across the marked crossing forces the longer walk.
+  town.ways.push({ kind: 'rail', cls: 'rail', width: 1, pts: [59, 1, 61, 1] });
+  expect(walk()).toMatchObject({ metres: 135, crossing: far });
+  town.controls.crossings = [near, { ...far, y: 1 }];
+  expect(walk()).toBeNull();
+  town.ways[1].bridge = true;
+  expect(walk()?.crossing).toEqual(near);
+});

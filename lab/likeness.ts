@@ -459,7 +459,11 @@ function schoolHomeMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>
     if (walk) {
       const line = project(scene, walk.points);
       line.forEach(include);
-      fronts.push(`<polyline points="${line.join(' ')}" fill="none" stroke="#af5129" stroke-width="${scene.cam.s * 3}"><title>Direct pavement walk · ${Math.round(walk.metres)} m</title></polyline>`);
+      fronts.push(`<polyline points="${line.join(' ')}" fill="none" stroke="#af5129" stroke-width="${scene.cam.s * 3}"><title>Pavement walk · ${Math.round(walk.metres)} m</title></polyline>`);
+      if (walk.crossing) {
+        const [[cx, cy]] = project(scene, [walk.crossing.x, walk.crossing.y]);
+        fronts.push(`<circle cx="${cx}" cy="${cy}" r="${scene.cam.s * 3}" fill="#b44021"><title>${walk.crossing.kind} crossing</title></circle>`);
+      }
     }
     const pad = 6 * scene.cam.s, x = left - pad, y = top - pad;
     const dx = i % cols * 220, dy = Math.floor(i / cols) * 185;

@@ -1,7 +1,7 @@
 import { RESIDENTIAL } from '../src/image-amenities';
 import { Coverage, homesCell, type Catchment, type Homes } from '../src/image-siting';
 import type { lotAccess } from './lot-access';
-import type { schoolPavements } from './school-pavements';
+import type { PavementWalk, schoolPavements } from './school-pavements';
 import type { StreetDistances } from './street-distances';
 import type { SchoolApproach, Tagged } from '../src/tiles';
 
@@ -60,22 +60,23 @@ export function schoolStreetLegs(network: StreetDistances, approach: SchoolAppro
   let measuredHomes = 0, beyondRadiusHomes = 0, unresolvedHomes = 0;
   let longest: { cell: Point; metres: number; points: number[] } | null = null;
   let traceLongest: (() => number[]) | undefined;
-  let pavementHomes = 0;
-  let longestWalk: { cell: Point; metres: number; points: number[] } | null = null;
-  const legs: (Credit & { streetMetres: number | null; pavementMetres: number | null; reason?: string })[] = [];
+  let pavementHomes = 0, crossingHomes = 0;
+  let longestWalk: (PavementWalk & { cell: Point }) | null = null;
+  const legs: (Credit & { streetMetres: number | null; pavementMetres: number | null; crossing?: PavementWalk['crossing']; reason?: string })[] = [];
   for (const c of cells) {
     const street = c.residence?.streetPoint;
     const path = street && c.residence && walk ? walk(c.residence.frontage, street) : null;
     if (path) {
       pavementHomes += c.homes;
+      if (path.crossing) crossingHomes += c.homes;
       if (!longestWalk || path.metres > longestWalk.metres) longestWalk = { cell: c.centre, ...path };
     }
-    const pavementMetres = path?.metres ?? null;
+    const pavement = { pavementMetres: path?.metres ?? null, ...(path?.crossing && { crossing: path.crossing }) };
     const leg = street && route ? route(street) : null;
     if (leg?.metres === undefined) {
       unresolvedHomes += c.homes;
       const reason = !c.residence ? 'no matched residence' : !street ? (c.residence.lotAccess ?? 'no home street point') : leg?.reason ?? schoolStatus;
-      legs.push({ ...c, pavementMetres, streetMetres: null, reason });
+      legs.push({ ...c, ...pavement, streetMetres: null, reason });
       continue;
     }
     measuredHomes += c.homes;
@@ -84,9 +85,9 @@ export function schoolStreetLegs(network: StreetDistances, approach: SchoolAppro
       longest = { cell: c.centre, metres: leg.metres, points: [] };
       traceLongest = leg.trace;
     }
-    legs.push({ ...c, pavementMetres, streetMetres: leg.metres });
+    legs.push({ ...c, ...pavement, streetMetres: leg.metres });
   }
   // Build the diagnostic polyline once, after all distances are known.
   if (longest && traceLongest) longest.points = traceLongest();
-  return { cells: legs, pavement: { measuredHomes: pavementHomes, longest: longestWalk }, streets: { schoolStatus, measuredHomes, beyondRadiusHomes, unresolvedHomes, longest } };
+  return { cells: legs, pavement: { measuredHomes: pavementHomes, crossingHomes, longest: longestWalk }, streets: { schoolStatus, measuredHomes, beyondRadiusHomes, unresolvedHomes, longest } };
 }
