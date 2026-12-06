@@ -283,7 +283,10 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
     const tag: Tagged = { x: cx, y: cy, building: p.building, roof: p.roof, across: p.across, from: 'image' };
     if (lot && RESIDENTIAL.has(p.building)) {
       const at = nearestOn(lot.o, cx, cy);
-      if (at) tag.homeFront = [at[0], at[1]];
+      if (at) {
+        tag.homeFront = [at[0], at[1]];
+        tag.homeFrontNormal = [at[3], -at[2]];
+      }
     }
     out.tagged.push(tag);
     if (p.poi) out.pois.push({ ...p.poi, x: cx, y: cy });

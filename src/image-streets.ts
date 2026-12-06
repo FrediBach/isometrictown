@@ -128,7 +128,7 @@ class Near {
 }
 
 /** A min-heap of (priority, value) pairs. */
-class Heap {
+export class Heap {
   private p: number[] = [];
   private v: number[] = [];
   get size() {

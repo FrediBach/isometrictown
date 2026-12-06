@@ -35,6 +35,8 @@ export type Building = {
 export type Tagged = { x: number; y: number; building?: string; roof?: string; across?: boolean; from?: 'image'; shopSide?: [number, number];
   /** A point on the street-facing plot boundary of a fitted image residence, in local metres. */
   homeFront?: [number, number];
+  /** Outward normal of the fitted lot frontage at this point. */
+  homeFrontNormal?: [number, number];
   /** Corresponding centreline point when the residence was fitted directly along a street. */
   homeStreetPoint?: [number, number] };
 export type WayKind = 'road' | 'rail' | 'path';

@@ -293,30 +293,8 @@ const NEED_REACH = 30;
 const NEED_APART = 30;
 const NEED_END = 12;
 
-/** Trace a school's direct approach as far as the first carriageway or separate railway.
- * A school fitted to a particular street can request a crossing only on that street. */
-export function schoolApproach(b: Building, ways: readonly Way[], crossings: Controls['crossings'],
-    wanted: (x: number, y: number) => boolean, onSheet: (x: number, y: number) => boolean,
-    blocked: (line: number[]) => boolean): SchoolApproach {
-  const site = b.school!, hall = b.shape[0].pts, school = centre(hall);
-  const from = site.host === 'lot' ? site.gate : site.entrance;
-  const result: SchoolApproach = { school, from, streetPoint: null, outcome: 'no gate' };
-  if (!from) return result;
-  if (!wanted(...from)) return { ...result, outcome: 'not requested' };
-  const [x, y] = from;
-  // The first wall faces the street on a lot. A street-side hall can have either winding.
-  let nx = hall[3] - hall[1], ny = hall[0] - hall[2], reach = NEED_REACH;
-  if (site.host === 'street') {
-    const p = site.street, k = site.segmentOffset;
-    nx = p[k + 3] - p[k + 1];
-    ny = p[k] - p[k + 2];
-    if ((p[k] - x) * nx + (p[k + 1] - y) * ny < 0) { nx = -nx; ny = -ny; }
-    if (site.footway) reach = Math.hypot(site.footway[2] - x, site.footway[3] - y) + 1e-6;
-  }
-  const length = Math.hypot(nx, ny);
-  if (!length) return { ...result, outcome: 'no facing street' };
-  nx /= length;
-  ny /= length;
+/** First at-grade road or separate railway met by a unit ray within reach, in ground metres. */
+export function firstGroundWay(ways: Iterable<Way>, x: number, y: number, nx: number, ny: number, reach: number) {
   let hit: Way | undefined, segment = 0, part = 0;
   for (const w of ways) {
     if (w.bridge || w.kind === 'path' || (w.kind === 'rail' && w.streetTram)) continue;
@@ -341,7 +319,37 @@ export function schoolApproach(b: Building, ways: readonly Way[], crossings: Con
       hit = w; segment = k; part = t; reach = d;
     }
   }
-  if (!hit) return { ...result, outcome: 'no facing street' };
+  return hit ? { way: hit, segment, part, distance: reach } : null;
+}
+
+/** Trace a school's direct approach as far as the first carriageway or separate railway.
+ * A school fitted to a particular street can request a crossing only on that street. */
+export function schoolApproach(b: Building, ways: readonly Way[], crossings: Controls['crossings'],
+    wanted: (x: number, y: number) => boolean, onSheet: (x: number, y: number) => boolean,
+    blocked: (line: number[]) => boolean): SchoolApproach {
+  const site = b.school!, hall = b.shape[0].pts, school = centre(hall);
+  const from = site.host === 'lot' ? site.gate : site.entrance;
+  const result: SchoolApproach = { school, from, streetPoint: null, outcome: 'no gate' };
+  if (!from) return result;
+  if (!wanted(...from)) return { ...result, outcome: 'not requested' };
+  const [x, y] = from;
+  // The first wall faces the street on a lot. A street-side hall can have either winding.
+  let nx = hall[3] - hall[1], ny = hall[0] - hall[2], reach = NEED_REACH;
+  if (site.host === 'street') {
+    const p = site.street, k = site.segmentOffset;
+    nx = p[k + 3] - p[k + 1];
+    ny = p[k] - p[k + 2];
+    if ((p[k] - x) * nx + (p[k + 1] - y) * ny < 0) { nx = -nx; ny = -ny; }
+    if (site.footway) reach = Math.hypot(site.footway[2] - x, site.footway[3] - y) + 1e-6;
+  }
+  const length = Math.hypot(nx, ny);
+  if (!length) return { ...result, outcome: 'no facing street' };
+  nx /= length;
+  ny /= length;
+  const first = firstGroundWay(ways, x, y, nx, ny, reach);
+  if (!first) return { ...result, outcome: 'no facing street' };
+  const { way: hit, segment, part, distance } = first;
+  reach = distance;
   const p = hit.pts;
   result.streetPoint = [x + reach * nx, y + reach * ny];
   if (hit.kind !== 'road' || hit.cls === 'service' || hit.sub === 'pedestrian') return { ...result, outcome: 'unsuitable way' };
