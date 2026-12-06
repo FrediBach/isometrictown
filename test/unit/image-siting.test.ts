@@ -1,3 +1,4 @@
+import { schoolHomeCells } from '../../lab/school-homes';
 import { expect, test } from 'vitest';
 import { amenityFactor, choose, Coverage, homesOf, rankOf, realisedSchoolCatchments, settlementAt, settlementNear, Supply, type Catchment } from '@/image-siting';
 import { LABELS, type Label } from '@/image-tone';
@@ -96,6 +97,30 @@ test('a site serves the nearest homes first, up to as many as one serves', () =>
   // What it served lies round it, not spread over its whole reach.
   expect(cover.gain(200, 200, 25)).toBe(0);
   expect(cover.gain(50, 50, 25)).toBeGreaterThan(0);
+});
+
+test('school frontage evidence keeps fractional demand and unresolved cells in reservation order', () => {
+  const h = homesOf(plan(12, 6, () => 'suburb'));
+  h.homes.fill(0);
+  h.homes[0] = 5;
+  h.homes[1] = 3;
+  h.view.fill(1);
+  const planned: Catchment[] = [];
+  const cover = new Coverage(h, true, planned);
+  cover.serve(12, 12, 100, 2.5);
+  cover.serve(14, 12, 100);
+  const credits = schoolHomeCells(h, planned, [
+    { x: 3, y: 3, building: 'house', homeFront: [3, 0] },
+    { x: 12, y: 12, building: 'terrace', homeFront: [12, 0], homeStreetPoint: [12, -4] },
+    { x: 36, y: 12, building: 'retail', homeFront: [36, 0] },
+  ]);
+  expect(credits.get('12,12')).toMatchObject({ withFrontage: 2.5, withoutFrontage: 0 });
+  expect(credits.get('14,12')).toEqual({
+    withFrontage: 2.5, withoutFrontage: 3, cells: [
+      { centre: [12.5, 12.5], homes: 2.5, residence: { position: [12, 12], frontage: [12, 0], streetPoint: [12, -4] } },
+      { centre: [37.5, 12.5], homes: 3, residence: null },
+    ],
+  });
 });
 
 test('an unbuilt school releases its homes to the next school in reach', () => {

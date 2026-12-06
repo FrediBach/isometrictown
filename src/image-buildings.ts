@@ -5,8 +5,8 @@
  * town, a town hall on the largest square, schools with a pitch beside the parks. Streets the
  * blocks don't reach (dead ends, the town's outer edge) get buildings set along them.
  */
-import { pointInRing, ringArea, toRing } from './geo';
-import { apart, civicSites, leftOut, parishChurch, siteGround, streetView } from './image-amenities';
+import { nearestOn, pointInRing, ringArea, toRing } from './geo';
+import { apart, civicSites, leftOut, parishChurch, RESIDENTIAL, siteGround, streetView } from './image-amenities';
 import { CORNER, frontage, lotDepth, lotRing, merge, Occupancy, onLot, pavementOf, ROWS, strip, type Block, type Lot, type Vary } from './image-blocks';
 import { centre, containsSite, Footprints, simpleFootprint, type Ground } from './image-check';
 import { footprintAtDensity, vacant, type PlotDensity } from './image-density';
@@ -266,7 +266,7 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
 
   const gardenPools = new Map<Building, number[]>();
   const towers: [number, number, number][] = [];
-  const add = (p: Plan): boolean => {
+  const add = (p: Plan, lot?: Lot): boolean => {
     if (out.buildings.length >= MAX_BUILDINGS || !simpleFootprint(p.ring) || !c.ground.clear(p.ring) || laid.clash(p.ring)) return false;
     laid.add(p.ring);
     const [cx, cy] = centre(p.ring);
@@ -280,7 +280,12 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
       if (pitch) out.landuse.push({ cls: 'pitch', shape: [{ pts: pitch, seam: new Uint8Array(4) }] });
     }
     if (p.pool) gardenPools.set(b, p.pool);
-    out.tagged.push({ x: cx, y: cy, building: p.building, roof: p.roof, across: p.across, from: 'image' });
+    const tag: Tagged = { x: cx, y: cy, building: p.building, roof: p.roof, across: p.across, from: 'image' };
+    if (lot && RESIDENTIAL.has(p.building)) {
+      const at = nearestOn(lot.o, cx, cy);
+      if (at) tag.homeFront = [at[0], at[1]];
+    }
+    out.tagged.push(tag);
     if (p.poi) out.pois.push({ ...p.poi, x: cx, y: cy });
     return true;
   };
@@ -302,8 +307,8 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
       const lot = lotRing(l);
       const [x, y] = centre(lot);
       const densityPlot = { empty: vacant(c.density.change(x, y), x, y, vary), row: ROWS.has(l.label), fits: (ring: number[]) => within(ring, lot) };
-      for (const p of plans) if (add(p)) plots[out.buildings.length - 1] = p.deepen ? { ...densityPlot, deepen: p.deepen } : densityPlot;
-    } else for (const p of plans) add(p);
+      for (const p of plans) if (add(p, l)) plots[out.buildings.length - 1] = p.deepen ? { ...densityPlot, deepen: p.deepen } : densityPlot;
+    } else for (const p of plans) add(p, l);
   }
 
   /** The footprints on one lot. */
@@ -1589,6 +1594,15 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
           }
           const pool = label === 'suburb' && r(14730) < 0.16 ? poolBehind(q, r) : undefined;
           if (add({ ring: q, h, building, roof, pool: pool && free(pool, z.label[probe]) ? pool : undefined })) {
+            if (RESIDENTIAL.has(building)) {
+              const street = pointAt(s + lot / 2);
+              const verge = w.width / 2 + pavementOf(w.cls);
+              const tag = out.tagged[out.tagged.length - 1];
+              tag.homeStreetPoint = street;
+              const length = cum[seg + 1] - cum[seg];
+              const dx = p[seg * 2 + 2] - p[seg * 2], dy = p[seg * 2 + 3] - p[seg * 2 + 1];
+              tag.homeFront = [street[0] + (length ? -sideSign * dy / length : nx) * verge, street[1] + (length ? sideSign * dx / length : ny) * verge];
+            }
             occ.take(q, SHARED);
             if ((label === 'rows' || label === 'suburb') && r(14711) < 0.08) {
               // A detached workshop across a back yard. Reserve all street fronts before trying it.

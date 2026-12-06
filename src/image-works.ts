@@ -4,7 +4,7 @@
  * Pins put farms and chimneys up near where they point; the town's own follow the land, the style and
  * the picture, and Amenities sets how many.
  */
-import { ringArea, toRing } from './geo';
+import { nearestOn, ringArea, toRing } from './geo';
 import { apart, leftOut } from './image-amenities';
 import { centre, Footprints, inShape } from './image-check';
 import { MAX_BUILDINGS, type BuildContext } from './image-buildings';
@@ -249,19 +249,6 @@ export function villageBarns(town: Town, c: Pick<WorksContext, 'vary' | 'ground'
     town.tagged.push({ x: mx, y: my, building: 'farm_auxiliary', roof: 'gabled', from: 'image' });
     c.laid.add(ring);
   }
-}
-
-/** The point on a polyline nearest a point, with the unit direction of its segment there. */
-function nearestOn(p: number[], x: number, y: number): [number, number, number, number] | null {
-  let best: [number, number, number, number] | null = null, bd = Infinity;
-  for (let k = 2; k < p.length; k += 2) {
-    const ax = p[k - 2], ay = p[k - 1], dx = p[k] - ax, dy = p[k + 1] - ay, len = Math.hypot(dx, dy);
-    if (len < 1e-6) continue;
-    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (len * len)));
-    const qx = ax + dx * t, qy = ay + dy * t, d = Math.hypot(qx - x, qy - y);
-    if (d < bd) [best, bd] = [[qx, qy, dx / len, dy / len], d];
-  }
-  return best;
 }
 
 /**

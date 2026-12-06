@@ -32,7 +32,11 @@ export type Building = {
  * Building tags from OpenStreetMap, at the building's centre. Image mode gives the same evidence
  * for the buildings it lays out, marked `from: 'image'` so they don't count as OSM tags.
  */
-export type Tagged = { x: number; y: number; building?: string; roof?: string; across?: boolean; from?: 'image'; shopSide?: [number, number] };
+export type Tagged = { x: number; y: number; building?: string; roof?: string; across?: boolean; from?: 'image'; shopSide?: [number, number];
+  /** A point on the street-facing plot boundary of a fitted image residence, in local metres. */
+  homeFront?: [number, number];
+  /** Corresponding centreline point when the residence was fitted directly along a street. */
+  homeStreetPoint?: [number, number] };
 export type WayKind = 'road' | 'rail' | 'path';
 /** Where an image school sought a crossing, and what happened on its direct approach. */
 export type SchoolApproach = {

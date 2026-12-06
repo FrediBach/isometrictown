@@ -295,7 +295,7 @@ export class Coverage {
     return sum < 1e-3 ? 0 : Math.min(most, sum);
   }
   /** Count the homes within `r` of a point as served, nearest first, up to `most`. */
-  serve(x: number, y: number, r: number, most = Infinity): void {
+  serve(x: number, y: number, r: number, most = Infinity, credit?: (cell: number, homes: number) => void): void {
     const { h } = this;
     const i0 = Math.floor((x - r - h.x0) / h.cell), i1 = Math.floor((x + r - h.x0) / h.cell);
     const j0 = Math.floor((y - r - h.y0) / h.cell), j1 = Math.floor((y + r - h.y0) / h.cell);
@@ -316,6 +316,7 @@ export class Coverage {
       this.open[c] -= take;
       left -= take;
       assigned += take;
+      credit?.(c, take);
       last = c;
     }
     this.record?.push({ site: [x, y], radius: Number.isFinite(r) ? r : null, capacity: Number.isFinite(most) ? most : null, homes: assigned,

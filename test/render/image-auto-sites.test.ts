@@ -47,6 +47,20 @@ describe("the town's own sites", () => {
   const plain = imageScene(pic, base);
   const own = facilities(plain);
 
+  test('fitted residential frontages lie on their block lot or beside their recorded street', () => {
+    const tags = plain.town.tagged.filter(t => t.homeFront && ['house', 'terrace', 'apartments'].includes(t.building ?? ''));
+    const lots = plain.blocks.flatMap(b => b.lots.map(l => l.o));
+    const onLots = tags.filter(t => !t.homeStreetPoint).slice(0, 10);
+    const onStreets = tags.filter(t => t.homeStreetPoint).slice(0, 10);
+    expect(onLots.length).toBeGreaterThan(0);
+    expect(onStreets.length).toBeGreaterThan(0);
+    for (const tag of onLots) expect(lots.some(o => near(o, ...tag.homeFront!, 1e-6))).toBe(true);
+    for (const tag of onStreets) {
+      const [x, y] = tag.homeStreetPoint!, [fx, fy] = tag.homeFront!;
+      expect(plain.town.ways.some(w => w.kind === 'road' && near(w.pts, x, y, 1e-6) && Math.hypot(x - fx, y - fy) >= w.width / 2 - 1e-6)).toBe(true);
+    }
+  });
+
   test('a town provides civic buildings of its own, plausibly placed', () => {
     for (const k of ['worship', 'townhall', 'school', 'fire'] as const) expect(count(own, k), k).toBeGreaterThan(0);
     expect(count(own, 'townhall')).toBeLessThanOrEqual(plain.homes!.settlements.filter((s) => s.rank >= 1).length);

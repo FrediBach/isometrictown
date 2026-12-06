@@ -95,7 +95,8 @@ export function civicSites(town: Built, { vary, style, pins, set, amenity = one,
 }
 
 const EUROPEAN = new Set(['alpine', 'dutch', 'central', 'nordic', 'british', 'french', 'mediterranean', 'eastern']);
-const HOMES = new Set(['house', 'apartments', 'terrace']);
+/** Residential uses counted as homes by the image town. */
+export const RESIDENTIAL = new Set(['house', 'apartments', 'terrace']);
 const PARISH_HOMES = 30;
 
 /** The palest tone behind the projected church, treating transparency as bare paper. */
@@ -123,7 +124,7 @@ export function parishChurch(town: Built, { cam, target, style, set, cores, vary
     if (sx < left || sx >= right || sy < top || sy >= bottom) continue;
     if (toneAt(target, sx, sy) === null) continue;
     if (tag.building === 'church') return;
-    if (HOMES.has(tag.building ?? '')) homes.push({ b, tag });
+    if (RESIDENTIAL.has(tag.building ?? '')) homes.push({ b, tag });
   }
   if (homes.length < PARISH_HOMES) return;
 

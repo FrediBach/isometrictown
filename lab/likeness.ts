@@ -2,6 +2,7 @@
  * The likeness lab: draws towns from pictures at a run of scales, headless, and scores how like
  * each picture the drawing is. `npm run likeness` drives it through `lab/likeness.mjs`.
  */
+import { schoolHomeCells } from './school-homes';
 import { imageFeatures } from './image-features';
 import { imageScene, plausibility, type Picture, type Scene } from '../src/image';
 import type { StationAttempt } from '../src/image-rail';
@@ -63,6 +64,7 @@ export type LikenessResult = {
   stationMap?: string;
   schools: ReturnType<typeof schoolReport>;
   schoolMap?: string;
+  schoolHomeMap?: string;
   farms: ReturnType<typeof farmReport>;
   farmMap?: string;
   /** The settlements in the plan, largest first: rank, homes, and whether they run off the plan. */
@@ -166,7 +168,7 @@ export function runCase(name: string, scale: number, o: LikenessOptions = {}): L
   for (const v of scene.zones.label) shares[LABELS[v]] = (shares[LABELS[v]] ?? 0) + 1 / scene.zones.label.length;
   const schools = schoolReport(scene);
   return {
-    schools, schoolMap: schoolMap(scene, schools),
+    schools, schoolMap: schoolMap(scene, schools), schoolHomeMap: schoolHomeMap(scene, schools),
     picture: name,
     scale,
     svg,
@@ -349,6 +351,7 @@ function farmMap(scene: Scene): string | undefined {
 
 /** Match the radial allocation at its exact siting point, retaining reservations that never became schools. */
 function schoolReport(scene: Scene) {
+  const credits = scene.homes && schoolHomeCells(scene.homes, scene.schoolCatchments, scene.town.tagged);
   const allocations = new Map(scene.schoolCatchments.map(c => [c.site.join(','), c]));
   const approaches = new Map(scene.town.controls?.schoolApproaches?.map(a => [a.school.join(','), a]));
   const placed = scene.town.buildings.flatMap(b => {
@@ -367,7 +370,7 @@ function schoolReport(scene: Scene) {
       footwayEndGapMetres = gap;
     }
     const approach = approaches.get(middle.join(',')) ?? null;
-    return [{ ...site, footprint, catchment, footwayEndGapMetres, approach, crossingAdded: approach?.outcome === 'added' ? approach.streetPoint : null }];
+    return [{ ...site, footprint, catchment, homeCells: credits?.get(key) ?? null, footwayEndGapMetres, approach, crossingAdded: approach?.outcome === 'added' ? approach.streetPoint : null }];
   });
   const omittedPins = activePins(scene.set.imagePins).filter(p => p.kind === 'school' && !placed.some(s => s.pinId === p.id)).map(p => p.id);
   return { placed, omittedPins, unbuiltCatchments: [...allocations.values()] };
@@ -413,4 +416,35 @@ function schoolMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>): s
     return `<svg x="${dx}" y="${dy}" width="174" height="110" viewBox="${x} ${y} ${Math.max(...xs) + pad - x} ${Math.max(...ys) + pad - y}">${elements.join('')}</svg><text x="${dx + 4}" y="${dy + 127}">School ${i + 1} · ${s.catchment ? Math.round(s.catchment.homes) + ' homes' : 'no allocation'}</text>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * 180} ${Math.ceil(placed.length / cols) * 138}" font-family="sans-serif" font-size="12"><title>School grounds and assigned homes</title><rect width="100%" height="100%" fill="white"/>${panels.join('')}</svg>`;
+}
+
+/** Each school's credited cells, with a marker at the fitted frontage where the cell contains a residence. */
+function schoolHomeMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>): string | undefined {
+  if (!placed.length || !scene.homes) return;
+  const cell = scene.homes.cell, cols = Math.min(4, placed.length);
+  const panels = placed.map((school, i) => {
+    const hall = project(scene, school.footprint);
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    const include = ([x, y]: number[]) => {
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    };
+    hall.forEach(include);
+    const cells: string[] = [], fronts: string[] = [];
+    for (const { centre: [x, y], residence } of school.homeCells?.cells ?? []) {
+      const h = cell / 2;
+      const ring = project(scene, [x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h]);
+      ring.forEach(include);
+      cells.push(`<polygon points="${ring.join(' ')}" fill="${residence ? '#d3e5d9' : '#e4dfd6'}"/>`);
+      if (residence) {
+        const [[fx, fy]] = project(scene, residence.frontage);
+        include([fx, fy]);
+        fronts.push(`<circle cx="${fx}" cy="${fy}" r="${scene.cam.s * 3.5}" fill="#247449"/>`);
+      }
+    }
+    const pad = 6 * scene.cam.s, x = left - pad, y = top - pad;
+    const dx = i % cols * 220, dy = Math.floor(i / cols) * 165;
+    return `<svg x="${dx}" y="${dy}" width="216" height="140" viewBox="${x} ${y} ${right + pad - x} ${bottom + pad - y}">${cells.join('')}${fronts.join('')}<polygon points="${hall.join(' ')}" fill="#283f60"/></svg><text x="${dx + 4}" y="${dy + 157}">School ${i + 1} · ${Math.round(school.homeCells?.withFrontage ?? 0)} / ${Math.round(school.catchment?.homes ?? 0)} homes</text>`;
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * 220} ${Math.ceil(placed.length / cols) * 165}" font-family="sans-serif" font-size="12"><title>Assigned homes in cells with a residential frontage</title><rect width="100%" height="100%" fill="white"/>${panels.join('')}</svg>`;
 }
