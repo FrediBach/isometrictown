@@ -226,7 +226,18 @@ describe("the town's own stops, stations and car parks", () => {
   test('people cross at a school gate and beside a bus stop', () => {
     const crossings = plain.town.controls!.crossings;
     const near = ([x, y]: [number, number], d: number) => crossings.some((c) => Math.hypot(c.x - x, c.y - y) < d);
-    expect(own.school!.some((p) => near(p, 50))).toBe(true);
+    const approaches = plain.town.controls!.schoolApproaches!;
+    expect(approaches).toHaveLength(plain.town.buildings.filter(b => b.school).length);
+    const added = approaches.filter(a => a.outcome === 'added');
+    expect(added.length).toBeGreaterThan(0);
+    for (const a of added) {
+      const [x, y] = a.streetPoint!;
+      expect(crossings).toContainEqual({ x, y, kind: 'zebra', requestedAt: a.from });
+      expect(plain.town.buildings.some(b => {
+        const gate = b.school?.host === 'lot' ? b.school.gate : b.school?.entrance;
+        return gate && gate[0] === a.from![0] && gate[1] === a.from![1];
+      })).toBe(true);
+    }
     expect(own.bus!.some((p) => near(p, 30))).toBe(true);
   });
 });

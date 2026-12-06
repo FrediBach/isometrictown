@@ -6,7 +6,8 @@
  */
 import { JUNCTIONS, type JunctionStyle } from './image-junction-data';
 import type { Graph, GraphEdge } from './image-streets';
-import { ROAD_WIDTH, type Controls, type Way } from './tiles';
+import { centre } from './image-check';
+import { ROAD_WIDTH, type Building, type Controls, type SchoolApproach, type Way } from './tiles';
 import type { Label } from './image-tone';
 import type { PlacedPin } from './image-pins';
 
@@ -292,9 +293,74 @@ const NEED_REACH = 30;
 const NEED_APART = 30;
 const NEED_END = 12;
 
+/** Trace a school's direct approach as far as the first carriageway or separate railway.
+ * A school fitted to a particular street can request a crossing only on that street. */
+export function schoolApproach(b: Building, ways: readonly Way[], crossings: Controls['crossings'],
+    wanted: (x: number, y: number) => boolean, onSheet: (x: number, y: number) => boolean,
+    blocked: (line: number[]) => boolean): SchoolApproach {
+  const site = b.school!, hall = b.shape[0].pts, school = centre(hall);
+  const from = site.host === 'lot' ? site.gate : site.entrance;
+  const result: SchoolApproach = { school, from, streetPoint: null, outcome: 'no gate' };
+  if (!from) return result;
+  if (!wanted(...from)) return { ...result, outcome: 'not requested' };
+  const [x, y] = from;
+  // The first wall faces the street on a lot. A street-side hall can have either winding.
+  let nx = hall[3] - hall[1], ny = hall[0] - hall[2], reach = NEED_REACH;
+  if (site.host === 'street') {
+    const p = site.street, k = site.segmentOffset;
+    nx = p[k + 3] - p[k + 1];
+    ny = p[k] - p[k + 2];
+    if ((p[k] - x) * nx + (p[k + 1] - y) * ny < 0) { nx = -nx; ny = -ny; }
+    if (site.footway) reach = Math.hypot(site.footway[2] - x, site.footway[3] - y) + 1e-6;
+  }
+  const length = Math.hypot(nx, ny);
+  if (!length) return { ...result, outcome: 'no facing street' };
+  nx /= length;
+  ny /= length;
+  let hit: Way | undefined, segment = 0, part = 0;
+  for (const w of ways) {
+    if (w.bridge || w.kind === 'path' || (w.kind === 'rail' && w.streetTram)) continue;
+    const p = w.pts;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+      const dx = p[k + 2] - p[k], dy = p[k + 3] - p[k + 1];
+      const ax = p[k] - x, ay = p[k + 1] - y;
+      const det = nx * dy - ny * dx;
+      let t: number, d: number;
+      if (Math.abs(det) < 1e-9) {
+        if (Math.abs(ax * ny - ay * nx) > 1e-8) continue;
+        const start = ax * nx + ay * ny, end = start + dx * nx + dy * ny;
+        if (start === end || Math.max(start, end) < 0) continue;
+        d = Math.max(0, Math.min(start, end));
+        t = (d - start) / (end - start);
+      } else {
+        t = (ax * ny - ay * nx) / det;
+        d = (ax * dy - ay * dx) / det;
+      }
+      if (t < 0 || t > 1 || d < 0 || d > reach) continue;
+      if (d === reach && hit?.kind === 'rail') continue;
+      hit = w; segment = k; part = t; reach = d;
+    }
+  }
+  if (!hit) return { ...result, outcome: 'no facing street' };
+  const p = hit.pts;
+  result.streetPoint = [x + reach * nx, y + reach * ny];
+  if (hit.kind !== 'road' || hit.cls === 'service' || hit.sub === 'pedestrian') return { ...result, outcome: 'unsuitable way' };
+  if (Math.abs(nx * (p[segment + 3] - p[segment + 1]) - ny * (p[segment + 2] - p[segment])) < 1e-9) return { ...result, outcome: 'unsuitable way' };
+  if (site.host === 'street' && p !== site.street && (p.length !== site.street.length || !p.every((v, i) => v === site.street[i]))) return { ...result, outcome: 'different street' };
+  let before = 0;
+  for (let k = 0; k < segment; k += 2) before += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
+  before += part * Math.hypot(p[segment + 2] - p[segment], p[segment + 3] - p[segment + 1]);
+  if (Math.min(before, lengthOf(p) - before) < NEED_END) return { ...result, outcome: 'near junction' };
+  if (!onSheet(...result.streetPoint) || !onSheet(...from)) return { ...result, outcome: 'off sheet' };
+  // Step off the school's own wall before testing for intervening footprints.
+  if (blocked([x + nx * 1e-6, y + ny * 1e-6, ...result.streetPoint])) return { ...result, outcome: 'blocked' };
+  const [cx, cy] = result.streetPoint;
+  if (crossings.some(c => Math.hypot(c.x - cx, c.y - cy) < NEED_APART)) return { ...result, outcome: 'near crossing' };
+  return { ...result, outcome: 'added' };
+}
+
 /**
- * Crossings where people come and go (§7.5 of docs/plans/image-auto-placement.md): at a school's
- * gate, beside a bus stop, at a park gate. Each is put on the nearest street within reach (30 m,
+ * Crossings where people come and go (§7.5 of docs/plans/image-auto-placement.md): beside a bus stop or at a park gate. Each is put on the nearest street within reach (30 m,
  * or a want's own), clear of its ends, where no crossing is near already, and added to the
  * crossings the street plan has.
  */

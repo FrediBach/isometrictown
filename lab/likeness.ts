@@ -350,7 +350,7 @@ function farmMap(scene: Scene): string | undefined {
 /** Match the radial allocation at its exact siting point, retaining reservations that never became schools. */
 function schoolReport(scene: Scene) {
   const allocations = new Map(scene.schoolCatchments.map(c => [c.site.join(','), c]));
-  const requests = new Map((scene.town.controls?.crossings ?? []).filter(c => c.requestedAt).map(c => [c.requestedAt!.join(','), [c.x, c.y]]));
+  const approaches = new Map(scene.town.controls?.schoolApproaches?.map(a => [a.school.join(','), a]));
   const placed = scene.town.buildings.flatMap(b => {
     const site = b.school;
     if (!site) return [];
@@ -366,13 +366,14 @@ function schoolReport(scene: Scene) {
         gap = Math.min(gap, toRing(path[2], path[3], site.street.slice(k, k + 4)));
       footwayEndGapMetres = gap;
     }
-    return [{ ...site, footprint, catchment, footwayEndGapMetres, crossingAdded: requests.get(middle.join(',')) ?? null }];
+    const approach = approaches.get(middle.join(',')) ?? null;
+    return [{ ...site, footprint, catchment, footwayEndGapMetres, approach, crossingAdded: approach?.outcome === 'added' ? approach.streetPoint : null }];
   });
   const omittedPins = activePins(scene.set.imagePins).filter(p => p.kind === 'school' && !placed.some(s => s.pinId === p.id)).map(p => p.id);
   return { placed, omittedPins, unbuiltCatchments: [...allocations.values()] };
 }
 
-/** Project each school's own ground, associated facilities and the crossing its centre requested. */
+/** Project each school's own ground, associated facilities and the crossing reached from its entrance. */
 function schoolMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>): string | undefined {
   if (!placed.length) return;
   const cols = Math.min(4, placed.length);
@@ -404,6 +405,7 @@ function schoolMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>): s
     } else shape(s.footway, '#3676a0', false);
     dot(s.entrance, '#3676a0');
     if (s.host === 'lot') dot(s.gate, '#247449');
+    if (s.approach?.from && s.crossingAdded) shape([...s.approach.from, ...s.crossingAdded], '#3676a0', false);
     dot(s.crossingAdded, '#bb452b');
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]), pad = 5 * scene.cam.s;
     const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad;

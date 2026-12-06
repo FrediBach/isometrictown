@@ -34,11 +34,17 @@ export type Building = {
  */
 export type Tagged = { x: number; y: number; building?: string; roof?: string; across?: boolean; from?: 'image'; shopSide?: [number, number] };
 export type WayKind = 'road' | 'rail' | 'path';
+/** Where an image school sought a crossing, and what happened on its direct approach. */
+export type SchoolApproach = {
+  school: [number, number]; from: [number, number] | null; streetPoint: [number, number] | null;
+  outcome: 'no gate' | 'not requested' | 'no facing street' | 'different street' | 'unsuitable way' | 'near junction' | 'blocked' | 'off sheet' | 'near crossing' | 'added';
+};
 /** Junctions with traffic signals, as flat [x, y, …] at the street ends meeting there, and pedestrian crossings on the streets. */
 export type Controls = {
   signals: number[];
   /** Offsets in signals of the junctions chosen by hand. */
   pinnedSignals?: number[];
+  schoolApproaches?: SchoolApproach[];
   crossings: { x: number; y: number; kind: 'zebra' | 'signals'; pinned?: true; requestedAt?: [number, number] }[];
 };
 /** `sub` is the OpenMapTiles subclass (tram, narrow_gauge, steps…), `service` the kind of service road (parking_aisle, driveway…). `streetTram` marks a shared tram corridor on both road and rail. */

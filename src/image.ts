@@ -17,11 +17,11 @@ import { chimneyStacks, farmsteads, villageBarns, type FarmSurvey } from './imag
 import { Camera } from './camera';
 import { Frame, pointInRing, ringArea, type LngLat } from './geo';
 import { amenitiesOf, leftOut, parkingSites, reserveSites, SITE_SIZE, type Anchor } from './image-amenities';
-import { crossingsAt, signalsNear } from './image-junctions';
+import { crossingsAt, schoolApproach, signalsNear } from './image-junctions';
 import { blocksOf, lotRing, Occupancy, type Block, type Vary } from './image-blocks';
 import { FloorplanGuides } from './image-floorplans';
 import { buildingsOf, landmarks, revealMonuments, ROW_LOT_MM, type BuildContext, type FrontageLot } from './image-buildings';
-import { centre, Footprints, Ground, inShape } from './image-check';
+import { centre, Footprints, Ground, inShape, overlapsSite } from './image-check';
 import { tintKey, tintPicture } from './image-tint';
 import { plotDensity } from './image-density';
 import { ALLOTMENTS, cropShare, FIELDS, landOf, patchwork, treesOf } from './image-ground';
@@ -477,25 +477,39 @@ export function imageBuild(layout: Layout, target: Target, set: Settings, cam: C
   // Trees round churchyards and cemeteries, pinned or the town's own, before the sites set aside for them count as built on.
   const yards = treesOf([], [...built.landuse, ...town.landuse.filter((a) => a.reserved || a.sitePin)].filter((a) => a.cls === 'cemetery'), ctx.laid, ctx.ground, ctx.vary);
   const pinsMade = [...built.pinsMade ?? [], ...amenitiesOf(town, ctx, sites), ...works];
-  // Crossing requests from school centres, bus stops and park gates, and lights near fire stations and hospitals, on a copy of the street plan's.
+  // Crossing requests from school approaches, bus stops and park gates, and lights near fire stations and hospitals, on a copy of the street plan's.
   if (town.controls) {
     const amount = ctx.amenity ?? (() => 1);
     const wanted = (x: number, y: number) => !leftOut(ctx.vary(x, y, 14221), amount(x, y));
+    const onSheet = (x: number, y: number) => cam.panelAtGround(x, y) >= 0;
+    const blocked = (line: number[]) => ctx.laid.touches(line) || ctx.ground.crossesStream(line) || town.water.some(shape => overlapsSite(shape, line));
+    const crossings = [...town.controls.crossings];
+    const schoolFootways = new Set<number[]>();
+    const schoolApproaches = town.buildings.flatMap(b => {
+      if (!b.school) return [];
+      if (b.school.host === 'street' && b.school.footway) schoolFootways.add(b.school.footway);
+      const approach = schoolApproach(b, town.ways, crossings, wanted, onSheet, blocked);
+      if (approach.outcome === 'added') {
+        const [x, y] = approach.streetPoint!;
+        crossings.push({ x, y, kind: 'zebra', requestedAt: approach.from! });
+      }
+      return [approach];
+    });
     // Park gates: where a path through a park ends, if a street passes there (`crossingsAt()` looks for one).
     const gates: [number, number, number][] = [];
     for (const w of town.ways) {
-      if (w.kind !== 'path' || w.cls !== 'footway' || w.pts.length < 4) continue;
+      if (w.kind !== 'path' || w.cls !== 'footway' || schoolFootways.has(w.pts) || w.pts.length < 4) continue;
       const n = w.pts.length;
       if (Math.hypot(w.pts[0] - w.pts[n - 2], w.pts[1] - w.pts[n - 1]) < 1) continue;
       gates.push([w.pts[0], w.pts[1], GATE_REACH], [w.pts[n - 2], w.pts[n - 1], GATE_REACH]);
     }
-    const wants: [number, number, number?][] = [...town.tagged.filter((t) => t.building === 'school').map((t): [number, number] => [t.x, t.y]),
-      ...town.pois.filter((p) => p.cls === 'bus').map((p): [number, number] => [p.x, p.y]), ...gates].filter(([x, y]) => wanted(x, y));
+    const wants: [number, number, number?][] = [...town.pois.filter((p) => p.cls === 'bus').map((p): [number, number] => [p.x, p.y]), ...gates].filter(([x, y]) => wanted(x, y));
     const places = town.pois.filter((p) => p.cls === 'fire_station' || p.cls === 'hospital').map((p): [number, number] => [p.x, p.y]).filter(([x, y]) => wanted(x, y));
     town.controls = {
       ...town.controls,
       signals: signalsNear(layout.streets, town.controls.signals, places),
-      crossings: crossingsAt(town.ways, town.controls.crossings, wants, (x, y) => cam.panelAtGround(x, y) >= 0),
+      schoolApproaches,
+      crossings: crossingsAt(town.ways, crossings, wants, onSheet),
     };
   }
   note('Planting trees');

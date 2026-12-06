@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { controlOf, crossingsAt, crossingsOf, makeRoundabout, signalsNear } from '@/image-junctions';
+import { controlOf, crossingsAt, crossingsOf, makeRoundabout, schoolApproach, signalsNear } from '@/image-junctions';
 import { streetRules, type Graph } from '@/image-streets';
-import type { Way } from '@/tiles';
+import type { Building, Way } from '@/tiles';
 
 /** A junction at the origin with arms of the given lengths at the given bearings, degrees. */
 function junction(arms: [number, number][], cls = 'tertiary'): Graph {
@@ -118,6 +118,31 @@ test('people cross where they come and go: within reach of the street, clear of 
   expect(made.map(c => c.requestedAt)).toEqual([[60, 20], [140, 6]]);
   // Near the street's end, or beside a crossing already there, none.
   expect(crossingsAt(ways, made, [[5, 5], [65, 5]])).toEqual(made);
+});
+
+test('a school crosses the street its gate faces, with a clear approach and room for a crossing', () => {
+  const hall = [30, 10, 70, 10, 70, 20, 30, 20];
+  const school: Building = { h: 9, min: 0, shape: [{ pts: hall, seam: new Uint8Array(4) }],
+    school: { host: 'lot', entrance: [50, 10], gate: [50, 5], pinId: null, yard: hall, frontage: [0, 5, 100, 5], pitch: null } };
+  const front: Way = { kind: 'road', cls: 'minor', pts: [0, -10, 100, -10], width: 6 };
+  const back = { ...front, pts: [0, 8, 100, 8] };
+  const at = (ways: Way[], blocked = false) => schoolApproach(school, ways, [], () => true, () => true, () => blocked);
+  expect(at([back, front])).toMatchObject({ outcome: 'added', from: [50, 5], streetPoint: [50, -10] });
+  expect(at([back])).toMatchObject({ outcome: 'no facing street' });
+  for (const pts of [[0, 0, 100, 0], [50, 2, 50, -1]]) {
+    expect(at([front, { kind: 'rail', cls: 'rail', width: 0, pts }]).outcome).toBe('unsuitable way');
+  }
+  expect(at([{ ...front, bridge: true }]).outcome).toBe('no facing street');
+  expect(at([front, { kind: 'rail', cls: 'rail', width: 0, pts: [0, 0, 100, 0], bridge: true }]).outcome).toBe('added');
+  expect(at([{ ...front, pts: [44, -10, 100, -10] }]).outcome).toBe('near junction');
+  expect(at([front], true).outcome).toBe('blocked');
+  school.school = { host: 'street', entrance: [50, 10], footway: [50, 10, 50, -10], street: front.pts, segmentOffset: 0, yard: null, pinId: null };
+  expect(at([front]).outcome).toBe('added');
+  expect(at([back, front]).outcome).toBe('different street');
+  // A hall fitted along a short segment can reach the next segment of the same winding street.
+  const bent = { ...front, pts: [0, -10, 40, -10, 100, -9] };
+  school.school.street = [...bent.pts];
+  expect(at([bent]).outcome).toBe('added');
 });
 
 test('the main junction nearest a fire station or hospital gets lights', () => {
