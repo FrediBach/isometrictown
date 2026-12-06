@@ -125,7 +125,7 @@ function ImageSections({ picture, mask, onMask, pin, onPin, onAddPin, pinOutcome
   const display = set.fabric === 'auto' ? `${pattern} (auto)` : pattern;
   return (
     <>
-      <FoldingSection index={2} title="Masks" summary={`${count} ${count === 1 ? 'mask' : 'masks'}`}>
+      <FoldingSection index={2} title="Zoning shapes and masks" summary={`${count} ${count === 1 ? 'shape' : 'shapes'}`}>
         <MaskPanel picture={picture.picture} selected={mask} onSelect={onMask} />
       </FoldingSection>
       <FoldingSection index={3} title="Pins" summary={`${pins} ${pins === 1 ? 'pin' : 'pins'}${missed ? `, ${missed} with no room` : ''}`}>

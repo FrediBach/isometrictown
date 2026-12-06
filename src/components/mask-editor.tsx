@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { toImage, toSheet, type Placed } from '../image-fit';
 import { FEATHER_MAX, maskWeights, POLYGON_MAX, sheetOutline, type ImageMask } from '../image-masks';
+import { ZONES } from '../image-plan';
 
 type Rect = [number, number, number, number];
 
@@ -148,6 +149,8 @@ export function MaskEditor({ masks, selected, placed, picture, rect, onChange, o
   const look = mask ? JSON.stringify([mask, placed, picture.w, picture.h, rect]) : '';
   const tint = useMemo(() => (look ? tintOf(...(JSON.parse(look) as [ImageMask, Placed, number, number, Rect])) : null), [look]);
   if (!mask) return null;
+  const zone = mask.zone ? ZONES[mask.zone] : undefined;
+  const zoneLabel = zone && `${zone.name}${mask.invert ? ' outside' : ''}${mask.off ? ' (hidden)' : ''}`;
 
   /** Picture pixels under a pointer. */
   const at = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -160,7 +163,9 @@ export function MaskEditor({ masks, selected, placed, picture, rect, onChange, o
   const begin = (e: PointerEvent<SVGElement>, d: Drag) => {
     e.stopPropagation();
     e.preventDefault();
-    svg.current!.setPointerCapture(e.pointerId);
+    svg.current!.focus({ preventScroll: true });
+    // Keep clicks on the handle itself so a double-click can remove a polygon corner.
+    e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = d;
     setDraft(d.start);
     setTurning(d.kind === 'turn' ? d.side : undefined);
@@ -168,11 +173,11 @@ export function MaskEditor({ masks, selected, placed, picture, rect, onChange, o
   const move = (e: PointerEvent<SVGSVGElement>) => {
     if (drag.current) setDraft(dragged(drag.current, ...at(e), w, h, e.shiftKey));
   };
-  const end = () => {
+  const end = (e: PointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (!d) return;
     drag.current = null;
-    if (draft && draft !== d.start) commit(draft);
+    if (e.type === 'pointerup' && draft && draft !== d.start) commit(dragged(d, ...at(e), w, h, e.shiftKey));
     setDraft(null);
     setTurning(undefined);
   };
@@ -204,13 +209,14 @@ export function MaskEditor({ masks, selected, placed, picture, rect, onChange, o
         <div
           aria-hidden
           className="pointer-events-none absolute bg-signal opacity-45"
-          style={{ left: pct(x0, sheet[0]), top: pct(y0, sheet[1]), width: pct(x1 - x0, sheet[0]), height: pct(y1 - y0, sheet[1]), maskImage: `url(${tint})`, maskSize: '100% 100%', WebkitMaskImage: `url(${tint})`, WebkitMaskSize: '100% 100%' }}
+          style={{ backgroundColor: zone && `rgb(${zone.colour.join(' ')})`, left: pct(x0, sheet[0]), top: pct(y0, sheet[1]), width: pct(x1 - x0, sheet[0]), height: pct(y1 - y0, sheet[1]), maskImage: `url(${tint})`, maskSize: '100% 100%', WebkitMaskImage: `url(${tint})`, WebkitMaskSize: '100% 100%' }}
         />
       )}
       <svg
         ref={svg}
         role="application"
-        aria-label="Mask over the drawing. Drag to move it, arrow keys to nudge it, Escape to finish."
+        aria-label={`${zoneLabel ? `${zoneLabel} zoning shape` : 'Mask'} over the drawing. Drag to move it, arrow keys to nudge it, Escape to finish.`}
+        data-no-pick
         tabIndex={0}
         viewBox={`0 0 ${sheet[0]} ${sheet[1]}`}
         preserveAspectRatio="none"
@@ -231,8 +237,9 @@ export function MaskEditor({ masks, selected, placed, picture, rect, onChange, o
           vectorEffect="non-scaling-stroke"
           onPointerDown={(e) => begin(e, { kind: 'move', from: at(e), start: mask })}
         >
-          <title>Drag to move the mask</title>
+          <title>{zone ? `Drag to move the ${zone.name.toLowerCase()} zoning shape` : 'Drag to move the mask'}</title>
         </polygon>
+        {zoneLabel && <ZoneLabel name={zoneLabel} outline={outline} rect={rect} mmPx={mmPx} />}
         {stem && <line x1={stem[0]} y1={stem[1]} x2={stem[2]} y2={stem[3]} className="stroke-signal" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
         {handles.map((hd, i) => (
           <circle
@@ -252,6 +259,27 @@ export function MaskEditor({ masks, selected, placed, picture, rect, onChange, o
         ))}
       </svg>
     </>
+  );
+}
+
+/** The zone's name stays legible over the part of the shape visible in the crop. */
+function ZoneLabel({ name, outline, rect, mmPx }: { name: string; outline: number[]; rect: Rect; mmPx: number }) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (let i = 0; i < outline.length; i += 2) {
+    left = Math.min(left, outline[i]);
+    right = Math.max(right, outline[i]);
+    top = Math.min(top, outline[i + 1]);
+    bottom = Math.max(bottom, outline[i + 1]);
+  }
+  left = Math.max(left, rect[0]);
+  top = Math.max(top, rect[1]);
+  right = Math.min(right, rect[2]);
+  bottom = Math.min(bottom, rect[3]);
+  if (left >= right || top >= bottom) return null;
+  return (
+    <text aria-hidden className="pointer-events-none fill-foreground stroke-paper font-medium" x={(left + right) / 2} y={(top + bottom) / 2} textAnchor="middle" dominantBaseline="central" fontSize={12 * mmPx} strokeWidth={3 * mmPx} strokeLinejoin="round" paintOrder="stroke">
+      {name}
+    </text>
   );
 }
 

@@ -4,6 +4,11 @@
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { imageScene, plausibility } from '@/image';
+import { inShape } from '@/image-check';
+import { fitImage, toSheet } from '@/image-fit';
+import { newPin } from '@/image-pins';
+import { LABELS } from '@/image-tone';
+import { labelAt, zone } from '@/image-zones';
 import { streetRules } from '@/image-streets';
 import { newMask, type ImageMask } from '@/image-masks';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
@@ -81,6 +86,55 @@ describe('masks', () => {
     const spaced = imageScene(pic, { ...base, imageMasks: [{ ...mask, values: { ...mask.values, imageStreetSpacing: 0.5 } }] });
     expect(spaced.zones).toBe(zoned.zones);
     expect(spaced.streets.edges.length).not.toBe(zoned.streets.edges.length);
+  });
+
+  test('a zoning polygon holds its narrow arm, leaves its hollow open and yields to a ground pin', () => {
+    const picture = fresh();
+    const town = left({}, { zone: 'rows', pts: [0.5, 0.5, 0.45, 0.4] });
+    const pond = left({}, { id: 'm2', zone: 'water', shape: 'polygon', pts: [0.4, 0.3, 0.42, 0.3, 0.42, 0.63, 0.7, 0.63, 0.7, 0.7, 0.4, 0.7] });
+    const tree = newPin('wood', [], 0.6, 0.66);
+    const scene = imageScene(picture, { ...base, imageMasks: [town, pond], imagePins: [tree] });
+    const placed = fitImage(scene.cam.rect, pic.w, pic.h, base.imageFit, base.imageFocus);
+    const at = (s: typeof scene, u: number, v: number) => labelAt(s.zones, ...s.cam.ground(...toSheet(placed, u * pic.w, v * pic.h)));
+    expect(at(scene, 0.41, 0.45)).toBe('water');
+    expect(at(scene, 0.51, 0.45)).toBe('rows');
+    expect(at(scene, 0.6, 0.66)).toBe('wood');
+    expect(scene.pins?.[tree.id]).toBe(true);
+    const reordered = imageScene(picture, { ...base, imageMasks: [pond, town] });
+    expect(reordered.target).toBe(scene.target);
+    expect(at(reordered, 0.41, 0.45)).toBe('rows');
+    const shore = scene.cam.ground(...toSheet(placed, 0.48 * pic.w, 0.66 * pic.h));
+    expect(scene.town.water.some(shape => inShape(shape, ...shore))).toBe(true);
+    expect(reordered.town.water.some(shape => inShape(shape, ...shore))).toBe(false);
+  });
+
+  test('zone shapes mix in stack order and removing their influence restores the automatic plan', () => {
+    const picture = fresh();
+    const original = imageScene(picture, base);
+    // Sand normally needs a shore. A faint overlay must keep the sand the lower shape holds here.
+    const rect = left({}, { pts: [0.5, 0.5, 0.25, 0.25], zone: 'sand' });
+    const water = { ...rect, id: 'm2', zone: 'water' } as const;
+    const scene = (amount: number) => imageScene(picture, { ...base, imageMasks: [rect, { ...water, amount }] });
+    const a = scene(0.01), b = scene(0.9);
+    expect(labelAt(a.zones, 0, 0)).toBe('sand');
+    expect(labelAt(b.zones, 0, 0)).toBe('water');
+    expect(a.target).toBe(original.target);
+    const soft = imageScene(picture, { ...base, imageMasks: [{ ...rect, amount: 0.95 }] });
+    expect(labelAt(soft.zones, 0, 0)).toBe('sand');
+    const disabled = imageScene(picture, { ...base, imageMasks: [{ ...rect, off: true }, { ...water, amount: 0 }] });
+    expect(disabled.zones.label).toEqual(original.zones.label);
+  });
+
+  test('every land use stays put beneath a faint conflicting shape', () => {
+    const { target, cam } = imageScene(pic, base);
+    const full = new Float32Array(target.W * target.H).fill(1);
+    const faint = full.map(() => 0.01);
+    for (const label of LABELS) {
+      const z = zone(target, base, cam, [-60, -60, 60, 60], {}, [], [
+        { label, weights: full }, { label: label === 'water' ? 'works' : 'water', weights: faint },
+      ]);
+      expect(labelAt(z, 0, 0)).toBe(label);
+    }
   });
 
   test('height from image rises only inside the mask', () => {

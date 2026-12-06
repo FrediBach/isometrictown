@@ -1,15 +1,15 @@
 /**
- * Masks in image mode: shapes drawn on the picture, each with its own values for some of the
- * settings. Inside a mask its values apply, outside the drawing's own, and across the mask's
- * feathered edge the two mix. Masks stack in order, each mixing towards its own values over what
- * the ones before it left, as adjustment masks do in a photo editor.
+ * Shapes drawn on the picture can choose a zone, change settings or tint the source. A mask's
+ * values apply inside it and mix across its feathered edge. Masks stack in order, each mixing
+ * towards its own values over what the ones before it left.
  *
  * Shapes are kept in fractions of the picture's width and height, so they stay on the same part
  * of the picture when the crop moves. This module draws nothing: the interface uses it too, to
  * show and edit the masks over the preview.
  */
 import { toSheet, type Placed } from './image-fit';
-import type { Grid } from './image-tone';
+import { ZONES } from './image-plan';
+import type { Grid, Label } from './image-tone';
 import { gridFabric, type Settings } from './settings';
 import { IMAGE_STYLE } from './styles';
 
@@ -60,6 +60,8 @@ export type ImageMask = {
   off: boolean;
   /** The settings this mask changes; the rest follow the drawing's. */
   values: Partial<Record<MaskKey, number>>;
+  /** The land use the shape asks zoning to put here. */
+  zone?: Label;
   tint?: SourceTint;
 };
 
@@ -126,17 +128,18 @@ export function mainValue(set: Settings, key: MaskKey): number {
 }
 
 /** Masks that take part in the drawing. */
-export const activeMasks = (masks: readonly ImageMask[] | undefined) => (masks ?? []).filter((m) => !m.off && m.amount > 0 && (Object.keys(m.values).length > 0 || (m.tint?.amount ?? 0) > 0));
+export const activeMasks = (masks: readonly ImageMask[] | undefined) => (masks ?? []).filter((m) => !m.off && m.amount > 0 && (m.zone || Object.keys(m.values).length > 0 || (m.tint?.amount ?? 0) > 0));
 
 /** Whether any mask in the drawing changes one of `keys`. */
 export const masksSet = (masks: readonly ImageMask[] | undefined, keys: readonly MaskKey[]) => activeMasks(masks).some((m) => keys.some((k) => m.values[k] !== undefined));
 
-/** A key for caching a stage that depends on `keys`: the masks that change any of them, and only those values. */
-export function masksKey(masks: readonly ImageMask[] | undefined, keys: readonly MaskKey[]): string {
+/** A cache key for the selected settings, including zone choices when the stage uses the land plan. */
+export function masksKey(masks: readonly ImageMask[] | undefined, keys: readonly MaskKey[], includeZone = false): string {
   const out: unknown[] = [];
   for (const m of activeMasks(masks)) {
     const values = keys.filter((k) => m.values[k] !== undefined).map((k) => [k, m.values[k]]);
-    if (values.length) out.push([m.shape, m.pts, m.angle, m.round, m.feather, m.amount, m.invert, values]);
+    const zone = includeZone ? m.zone : undefined;
+    if (values.length || zone) out.push([m.shape, m.pts, m.angle, m.round, m.feather, m.amount, m.invert, values, zone]);
   }
   return out.length ? JSON.stringify(out) : '';
 }
@@ -272,6 +275,9 @@ export function maskWeights(m: ImageMask, outline: readonly number[], feather: n
   return out;
 }
 
+/** One chosen land use and how strongly its shape covers each cell of the target grid. */
+export type ZoneLayer = { label: Label; weights: Float32Array };
+
 /**
  * The settings that vary across the sheet, on a grid of sheet cells: each key the masks change has
  * its value on every cell, mixed from the drawing's value through each mask in turn. Keys no mask
@@ -280,13 +286,16 @@ export function maskWeights(m: ImageMask, outline: readonly number[], feather: n
 export class MaskField {
   private readonly fields = new Map<MaskKey, Float32Array | null>();
   private readonly weights: { mask: ImageMask; w: Float32Array }[];
+  /** Zone choices in stacking order, with the same edges as the settings these masks change. */
+  readonly zones: ZoneLayer[];
 
   constructor(readonly masks: readonly ImageMask[], private readonly set: Settings, readonly grid: Grid, placed: Placed, picture: { w: number; h: number }) {
     const short = Math.min(placed.w, placed.h);
-    this.weights = activeMasks(masks).filter(m => Object.keys(m.values).length > 0).map((mask) => ({
+    this.weights = activeMasks(masks).filter(m => m.zone || Object.keys(m.values).length > 0).map((mask) => ({
       mask,
       w: maskWeights(mask, sheetOutline(mask, placed, picture.w, picture.h), Math.max(0, Math.min(FEATHER_MAX, mask.feather)) * short, grid),
     }));
+    this.zones = this.weights.flatMap(({ mask, w }) => mask.zone ? [{ label: mask.zone, weights: w }] : []);
   }
 
   /** Whether any mask changes `key`. */
@@ -342,14 +351,18 @@ export function newMaskId(masks: readonly ImageMask[]): string {
   return `m${n}`;
 }
 
-/** A new mask of a shape, in the middle of a picture `w` × `h` pixels, round on the picture whatever its proportions. */
-export function newMask(shape: MaskShape, masks: readonly ImageMask[], w: number, h: number): ImageMask {
-  const r = 0.2 * Math.min(w, h);
+/** A new mask centred in the visible rectangle in picture pixels, or in the whole picture. */
+export function newMask(shape: MaskShape, masks: readonly ImageMask[], w: number, h: number, visible: readonly [number, number, number, number] = [0, 0, w, h]): ImageMask {
+  const [left, top, right, bottom] = visible;
+  const x = (left + right) / (2 * w), y = (top + bottom) / (2 * h);
+  const short = Math.min(right - left, bottom - top);
+  const r = 0.2 * short;
   const rx = r / w, ry = r / h;
   const pts = shape === 'polygon'
-    ? [0.5 - rx, 0.5 - ry * 0.8, 0.5 + rx * 0.9, 0.5 - ry, 0.5 + rx, 0.5 + ry * 0.7, 0.5 - rx * 0.7, 0.5 + ry]
-    : [0.5, 0.5, rx, ry];
-  return { id: newMaskId(masks), shape, pts, angle: 0, round: 0, feather: 0.08, amount: 1, invert: false, off: false, values: {} };
+    ? [x - rx, y - ry * 0.8, x + rx * 0.9, y - ry, x + rx, y + ry * 0.7, x - rx * 0.7, y + ry]
+    : [x, y, rx, ry];
+  const feather = 0.08 * (short / Math.min(w, h));
+  return { id: newMaskId(masks), shape, pts, angle: 0, round: 0, feather, amount: 1, invert: false, off: false, values: {} };
 }
 
 /** How far a copy is nudged from its original, as a share of the picture's shorter side, so it shows. */
@@ -399,6 +412,7 @@ export function validMasks(raw: unknown): ImageMask[] {
     const id = typeof r.id === 'string' && /^[a-z0-9]{1,12}$/.test(r.id) && !out.some((o) => o.id === r.id) ? r.id : newMaskId(out);
     const tint = r.tint as Partial<SourceTint> | null | undefined;
     out.push({
+      ...(typeof r.zone === 'string' && Object.hasOwn(ZONES, r.zone) ? { zone: r.zone as Label } : {}),
       ...(tint && typeof tint.colour === 'string' && /^#[\da-f]{6}$/i.test(tint.colour) ? {
         tint: { colour: tint.colour, mode: TINT_MODES.find(mode => mode === tint.mode) ?? 'Colour', amount: clamp(tint.amount, 0, 1, 0.5) },
       } : {}),

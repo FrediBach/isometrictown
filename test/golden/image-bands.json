@@ -1,11 +1,11 @@
 {
   "likeness": {"score":0.405,"dE":[0.077,0.071],"ssim":0.354},
   "region": {"country":"Image","code":"","style":"british","left":true},
-  "counts": {"buildings":877,"houses":168,"trees":1691,"cars":309,"lamps":203},
+  "counts": {"buildings":877,"houses":168,"trees":1684,"cars":309,"lamps":203},
   "census": {
     "blank-windows": 23,
-    "broadleaf": 1608,
-    "bush": 15,
+    "broadleaf": 1603,
+    "bush": 13,
     "chimneys": 701,
     "church-roof": 1,
     "civic": 2,
@@ -34,7 +34,7 @@
     "street-trees": 1370,
     "tall-windows": 215,
     "terrace": 671,
-    "wild-trees": 39,
+    "wild-trees": 32,
     "worship": 1
   },
   "plan": {

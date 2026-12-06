@@ -30,7 +30,7 @@ test('each mode opens only its source chooser and orders the folded groups below
     ['Place', 'true'], ...['View', 'Drawing detail', 'Town', 'Light', 'Title', 'Sheet', 'Pens', 'Seed'].map((title) => [title, 'false']),
   ]);
   expect(groups(image)).toEqual([
-    ['Image', 'true'], ...['Masks', 'Pins', 'Image tone', 'Neighbourhoods and buildings', 'Streets', 'View', 'Town', 'Light', 'Title', 'Sheet', 'Pens', 'Seed']
+    ['Image', 'true'], ...['Zoning shapes and masks', 'Pins', 'Image tone', 'Neighbourhoods and buildings', 'Streets', 'View', 'Town', 'Light', 'Title', 'Sheet', 'Pens', 'Seed']
       .map((title) => [title, 'false']),
   ]);
   expect(map).not.toContain('Neighbourhoods and buildings');

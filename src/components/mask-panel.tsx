@@ -5,9 +5,11 @@ import { Segmented } from '@/components/ui/segmented';
 import { Slider } from '@/components/ui/slider';
 import { ToggleKey } from '@/components/ui/toggle-key';
 import { cn } from '@/lib/utils';
-import { FORMAT, patternLabel } from '../app/model';
+import { FORMAT, newMaskOnSheet, patternLabel } from '../app/model';
 import { useSettings } from '../app/settings-context';
-import { duplicateMask, FEATHER_MAX, mainValue, mirrorMask, MASK_SWITCHES, MASKS_MAX, TINT_MODES, newMask, NO_SPACE, type ImageMask, type MaskKey, type MaskShape, type MaskSwitch, type SourceTint } from '../image-masks';
+import { duplicateMask, FEATHER_MAX, mainValue, mirrorMask, MASK_SWITCHES, MASKS_MAX, TINT_MODES, NO_SPACE, type ImageMask, type MaskKey, type MaskShape, type MaskSwitch, type SourceTint } from '../image-masks';
+import { ZONES } from '../image-plan';
+import type { Label } from '../image-tone';
 import { Caption, Hint, KeyGrid } from './fields';
 
 const SHAPES: { shape: MaskShape; label: string; Icon: typeof CircleIcon }[] = [
@@ -87,7 +89,7 @@ export function MaskPanel({ picture, selected, onSelect }: Props) {
 
   function add(shape: MaskShape): void {
     if (!picture) return;
-    const m = newMask(shape, masks, picture.w, picture.h);
+    const m = newMaskOnSheet(shape, set, picture);
     change('imageMasks', [...masks, m]);
     onSelect(m.id);
   }
@@ -121,6 +123,7 @@ export function MaskPanel({ picture, selected, onSelect }: Props) {
         <ul className="m-0 mb-2 list-none border-t p-0">
           {masks.map((m, i) => {
             const changed = Object.keys(m.values).length + Number(!!m.tint);
+            const summary = [m.zone && ZONES[m.zone].name, changed > 0 && `${changed} set`].filter(Boolean).join(' · ');
             const on = m.id === selected;
             return (
               <li key={m.id} className={cn('flex items-center gap-1 border-b py-1', on && 'bg-muted/60')}>
@@ -134,7 +137,7 @@ export function MaskPanel({ picture, selected, onSelect }: Props) {
                   <span className={cn('truncate', m.off && 'text-muted-foreground line-through')}>
                     {SHAPE_NAME[m.shape]} {i + 1}
                   </span>
-                  <span className="readout ml-auto shrink-0 text-[11px] text-muted-foreground">{changed ? `${changed} set` : 'nothing set'}</span>
+                  <span className="readout ml-auto shrink-0 text-[11px] text-muted-foreground">{summary || 'nothing set'}</span>
                 </button>
                 <button type="button" className={ICON_BUTTON} aria-label={m.off ? `Show ${SHAPE_NAME[m.shape].toLowerCase()} ${i + 1}` : `Hide ${SHAPE_NAME[m.shape].toLowerCase()} ${i + 1}`} title={m.off ? 'Show in the drawing' : 'Leave out of the drawing'} onClick={() => update({ ...m, off: !m.off })}>
                   {m.off ? <EyeOffIcon /> : <EyeIcon />}
@@ -164,8 +167,8 @@ export function MaskPanel({ picture, selected, onSelect }: Props) {
       {!mask && (
         <Hint className="mt-2">
           {masks.length
-            ? 'Pick a mask to edit its shape over the preview and set what changes inside it.'
-            : 'Add a mask to set some of these settings differently in part of the picture. Inside it the mask’s settings apply, outside the drawing’s, and across its soft edge they mix.'}
+            ? 'Select a shape to edit its outline, zone or local settings.'
+            : 'Add a shape, then choose its zone or change the drawing settings inside it.'}
         </Hint>
       )}
       {mask && <MaskSettings key={mask.id} mask={mask} index={masks.indexOf(mask)} count={masks.length} update={update} shift={(by) => shift(mask.id, by)} onDuplicate={picture && masks.length < MASKS_MAX ? () => duplicate(mask) : undefined} onDone={() => onSelect(null)} />}
@@ -220,6 +223,22 @@ function MaskSettings({ mask, index, count, update, shift, onDuplicate, onDone }
           ? 'Drag the shape on the preview to move it and its corners to reshape it. Pull the dot in a side to add a corner; double-click a corner to remove it.'
           : 'Drag the shape on the preview to move it, its handles to size it, and the handle on the stem to turn it (Shift for steps of 15°), or set Turn below.'}
       </Hint>
+      <div className="mb-2 flex items-center justify-between gap-2 text-[13px]">
+        <span>Zone</span>
+        <Select value={mask.zone ?? 'auto'} onValueChange={(v) => update({ ...mask, zone: v === 'auto' ? undefined : v as Label })}>
+          <SelectTrigger aria-label="Zone" className="bg-card"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">No preference</SelectItem>
+            {Object.entries(ZONES).map(([label, zone]) => (
+              <SelectItem key={label} value={label}>
+                <span aria-hidden className="size-2.5 rounded-[2px] ring-1 ring-foreground/20" style={{ backgroundColor: `rgb(${zone.colour.join(' ')})` }} />
+                {zone.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {mask.zone && <Hint>Amount sets how strongly the shape favours this zone. Feather softens its edge. Turn on Plan to see the result.</Hint>}
       <Dial label="Feather" value={mask.feather} min={0} max={FEATHER_MAX} step={0.005} display={`${Math.round((mask.feather / FEATHER_MAX) * 100)}%`} onChange={(feather) => update({ ...mask, feather }, true)} />
       {mask.shape !== 'polygon' && <Dial label="Turn" value={mask.angle} min={-180} max={180} step={1} display={`${Math.round(mask.angle)}°`} onChange={(angle) => update({ ...mask, angle }, true)} />}
       {mask.shape !== 'ellipse' && <Dial label="Round corners" value={mask.round} min={0} max={1} step={0.01} display={`${Math.round(mask.round * 100)}%`} onChange={(round) => update({ ...mask, round }, true)} />}

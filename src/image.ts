@@ -129,7 +129,7 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
   else if (tinted?.key !== pic.id + tint) tinted = { key: pic.id + tint, picture: tintPicture(pic, drawn.imageMasks) };
   const readMasks = masksKey(drawn.imageMasks, READ_KEYS) + tint;
   const zonePins = pinsKey(drawn.imagePins, 'zone');
-  const layoutMasks = readMasks + masksKey(drawn.imageMasks, LAYOUT_KEYS) + zonePins + pinsKey(drawn.imagePins, 'layout');
+  const layoutMasks = readMasks + masksKey(drawn.imageMasks, LAYOUT_KEYS, true) + zonePins + pinsKey(drawn.imagePins, 'layout');
   const lookKey = keyOf(pic, drawn, LOOK) + readMasks;
   if (read?.key !== lookKey) {
     note('Reading the image');
@@ -142,14 +142,14 @@ export function imageScene(pic: Picture, set: Settings, note: (text: string) => 
     // Playing fields the picture plainly shows lean to park, so the streets leave them open. The
     // ground round each is the seed's own, so where there are any the seed zones the ground anew.
     const fields = fieldHints(target, cam, drawn.scale, drawn.tilt, likeness ?? (() => drawn.likeness), SITE_SIZE.football, frameVary(frame, drawn.seed));
-    const zoneKey = keyOf(pic, drawn, ZONING) + readMasks + masksKey(drawn.imageMasks, ZONE_KEYS) + zonePins + (fields.length ? `seed ${drawn.seed}` : '');
+    const zoneKey = keyOf(pic, drawn, ZONING) + readMasks + masksKey(drawn.imageMasks, ZONE_KEYS, true) + zonePins + (fields.length ? `seed ${drawn.seed}` : '');
     let zones = laid?.zones;
     if (!zones || laid?.zoneKey !== zoneKey) {
       note('Zoning the ground');
       zones = zone(target, reference, cam, [box[0] - PLAN_MARGIN, box[1] - PLAN_MARGIN, box[2] + PLAN_MARGIN, box[3] + PLAN_MARGIN], {
         likeness, neighbours: localOf(masks, cam, 'imageNeighbours'),
         townBias: localOf(masks, cam, 'imageTownBias'), water: localOf(masks, cam, 'imageWater'), districtSize: localOf(masks, cam, 'imageDistrictSize'),
-      }, [...fields, ...pinsAt(pins, 'zone').map((p) => ({ ...p, label: PIN_KINDS[p.kind].zone! }))]);
+      }, [...fields, ...pinsAt(pins, 'zone').map((p) => ({ ...p, label: PIN_KINDS[p.kind].zone! }))], masks?.zones);
     }
     note('Laying out streets');
     laid = { key: townKey, zoneKey, zones, streets: streetLayout(zones, target, drawn, cam, frame, box, style, note, masks, pins) };

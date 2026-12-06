@@ -1,7 +1,9 @@
-import { newMask } from '@/image-masks';
+import { Camera } from '@/camera';
+import { fitImage } from '@/image-fit';
+import { newMask, sheetOutline } from '@/image-masks';
 import { newPin } from '@/image-pins';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { defaultsAt, fromSlider, IMAGE_DEFAULTS, isDefault, loadSettings, minutes, persist, selectPicture, slug, toImageMode, toSlider } from '@/app/model';
+import { defaultsAt, fromSlider, IMAGE_DEFAULTS, isDefault, loadSettings, minutes, newMaskOnSheet, persist, selectPicture, slug, toImageMode, toSlider } from '@/app/model';
 import { PALETTES } from '@/palettes';
 import { DEFAULT_SETTINGS, type Settings } from '@/settings';
 import { imageUnlocked, unlockImage } from '@/app/invite';
@@ -155,12 +157,35 @@ describe('share links', () => {
 describe('image mode', () => {
   const image = (): Settings => ({ ...base(), source: 'image', image: '0123456789abcdef', imageName: 'Harbour at dusk', imageFit: 'fit', imageFocus: [0.25, 0.8], imageLight: -0.3, imageContrast: 1.4, imageColour: 0.2, imageRelief: 0.65, buildingDensity: 0.6, imageDensity: -0.4, imageHatching: 0.25, imageContours: 0.8, imageFloorplans: 0.6, imageNeighbours: 0.4, imageTownBias: -0.6, imageDistrictSize: 1.3, imageWater: 0.7, imageStreetSpacing: 0.8, imageRoundabouts: 1.6, imagePreserveSpace: true, imageHighlight: 0.87, likeness: 0.9, fabric: 0.43 });
 
-  test('every image setting survives a share link, and the map place stays', () => {
+  test('every image setting survives storage and a share link, and the map place stays', () => {
     const mask = newMask('ellipse', [], 100, 100);
     mask.tint = { colour: '#407cdc', mode: 'Overlay', amount: 0.65 };
+    const district = newMask('polygon', [mask], 100, 100);
+    district.pts = [0.1, 0.2, 0.6, 0.25, 0.5, 0.8, 0.2, 0.65];
+    district.zone = 'rows';
     const pins = [newPin('worship', [], 0.25, 0.7), { ...newPin('park', [], 0.6, 0.4), id: 'p2', r: 0.12, off: true }];
-    const set: Settings = { ...image(), center: [4.89, 52.37], place: 'Amsterdam', imageMasks: [mask], imagePins: pins };
+    const set: Settings = { ...image(), center: [4.89, 52.37], place: 'Amsterdam', imageMasks: [mask, district], imagePins: pins };
+    persist(set);
+    loc.hash = '';
+    expect(loadSettings()).toEqual(set);
     expect(share(set)).toEqual(set);
+  });
+
+  test.each(['polygon', 'rect', 'ellipse'] as const)('a new %s fits on a printable sheet inside an off-centre crop', (shape) => {
+    const set: Settings = { ...image(), imageFit: 'fill', imageFocus: [1, 0.5], panelCols: 2, panelRows: 2, panelGap: 50 };
+    const picture = { w: 1024, h: 100 };
+    const cam = new Camera(set);
+    const placed = fitImage(cam.rect, picture.w, picture.h, set.imageFit, set.imageFocus);
+    const mask = newMaskOnSheet(shape, set, picture);
+    const outline = sheetOutline(mask, placed, picture.w, picture.h);
+    const [left, top, right, bottom] = cam.panels[0];
+    const xs = outline.filter((_, i) => i % 2 === 0), ys = outline.filter((_, i) => i % 2 === 1);
+    expect(Math.min(...xs)).toBeGreaterThan(left);
+    expect(Math.max(...xs)).toBeLessThan(right);
+    expect(Math.min(...ys)).toBeGreaterThan(top);
+    expect(Math.max(...ys)).toBeLessThan(bottom);
+    expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo((left + right) / 2);
+    expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo((top + bottom) / 2);
   });
 
   test.each([['organic', 0], ['grid', 1], ['auto', 'auto']])('restores the old %s street pattern from storage and links', (fabric, expected) => {

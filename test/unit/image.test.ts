@@ -532,6 +532,37 @@ describe('blocks and lots', () => {
   };
   const vary = (x: number, y: number, salt: number) => (Math.abs(Math.sin(x * 12.9898 + y * 78.233 + salt)) * 43758.5453) % 1;
 
+  test('a short industrial dead end fits a hall between the road and reserved ground', () => {
+    const set = { ...DEFAULT_SETTINGS, scale: 2100, tilt: 40 };
+    const cam = new Camera(set);
+    const road: Way = { kind: 'road', cls: 'minor', width: 8, pts: [0, 0, 48, 0] };
+    const town = empty();
+    town.ways.push(road);
+    const occ = new Occupancy(-60, -60, 1, 180, 180);
+    occ.way(road);
+    // Parking south of the street and a reservation behind the northern plots leave a shallow frontage.
+    occ.fill([[-10, -55, 60, -55, 60, -4, -10, -4]]);
+    occ.fill([[-10, 36, 60, 36, 60, 70, -10, 70]]);
+    const ground = new Ground(town);
+    const out = buildingsOf([], {
+      set, cam, target: readImage(PICTURES.gradient(), set, cam.rect), z: plan('works'), style: STYLES.central,
+      box: [-60, -60, 120, 120], occ: occ.clone(), ground, laid: new Footprints(), vary,
+      plazas: [], parks: [], paths: [], ways: town.ways, cores: [], mmPerMetre: cam.s,
+    });
+    const halls = out.buildings.filter((_, i) => ['warehouse', 'industrial'].includes(out.tagged[i].building ?? ''));
+    expect(halls.length).toBeGreaterThan(0);
+    for (const hall of halls) {
+      const ring = hall.shape[0].pts;
+      expect(ground.clear(ring)).toBe(true);
+      expect(occ.free(ring)).toBe(true);
+      expect(Math.abs(ringArea(ring))).toBeGreaterThanOrEqual(150);
+      for (let i = 1; i < ring.length; i += 2) {
+        expect(ring[i]).toBeGreaterThan(4);
+        expect(ring[i]).toBeLessThan(36);
+      }
+    }
+  });
+
   test('a school lot records its own pitch when one fits in the adjoining park', () => {
     const lot: Lot = { o: [0, 0, 60, 0], i: [0, 35, 60, 35], depth: 35, block: 0, side: 0, index: 0,
       label: 'suburb', warmth: 0.5, level: 0.5, use: 'school', schoolPin: 'p1' };

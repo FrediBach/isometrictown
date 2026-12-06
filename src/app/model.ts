@@ -1,10 +1,12 @@
+import { Camera } from '../camera';
 import type { LngLat } from '../geo';
 import { imageUnlocked } from './invite';
 import { PALETTES } from '../palettes';
 import { DEFAULT_SETTINGS, DETAIL_LAYERS, DETAIL_MAX, DETAIL_MIN, LAYERS, PEN_COUNT, SHEETS, type LayerId, type Settings } from '../settings';
 import { STYLES } from '../styles';
 import { phaseName } from '../decay';
-import { validMasks } from '../image-masks';
+import { fitImage, toImage } from '../image-fit';
+import { newMask, validMasks, type ImageMask, type MaskShape } from '../image-masks';
 import { validPins } from '../image-pins';
 import { PANEL_GAP_MAX, PANELS_MAX } from '../panels';
 
@@ -156,6 +158,20 @@ export function toImageMode(set: Settings): Settings {
 /** Restore a shared image with its saved crop and title, or centre a newly chosen picture. */
 export function selectPicture(set: Settings, pic: { id: string; name: string }): Settings {
   return pic.id === set.image ? set : { ...set, image: pic.id, imageName: pic.name, imageFocus: [0.5, 0.5] };
+}
+
+/** Start a shape on the part of the picture showing on a central sheet, clear of its margins. */
+export function newMaskOnSheet(shape: MaskShape, set: Settings, picture: { w: number; h: number }): ImageMask {
+  const { w, h } = picture;
+  const cam = new Camera(set);
+  const placed = fitImage(cam.rect, w, h, set.imageFit, set.imageFocus);
+  const { rows, cols } = cam.layout;
+  const [left, top, right, bottom] = cam.panels[Math.floor((rows - 1) / 2) * cols + Math.floor((cols - 1) / 2)];
+  const [x0, y0] = toImage(placed, Math.max(left, placed.x), Math.max(top, placed.y));
+  const [x1, y1] = toImage(placed, Math.min(right, placed.x + placed.w), Math.min(bottom, placed.y + placed.h));
+  // A narrow fitted picture can lie wholly in the gap between sheets. Start on the picture itself.
+  const visible = x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] as const : undefined;
+  return newMask(shape, set.imageMasks, w, h, visible);
 }
 
 /** A place name from the link; a broken escape (a link cut short) keeps the text as it came. */

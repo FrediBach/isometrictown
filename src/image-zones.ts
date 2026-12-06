@@ -14,6 +14,7 @@ import type { Camera } from './camera';
 import { pointInRing } from './geo';
 import { learnCompat } from './image-adjacency';
 import { AREAS, PAIRS } from './image-adjacency-data';
+import type { ZoneLayer } from './image-masks';
 import { DARKEST, type Target } from './image-read';
 import { blur, BUILT, chromaWeight, LABELS, lightnessAt, materialColour, type Label } from './image-tone';
 import type { Settings } from './settings';
@@ -164,10 +165,6 @@ export function compatTable(neighbours: number): Float32Array {
 /** What zoning needs from the settings. */
 export type ZoneSettings = Pick<Settings, 'scale' | 'tilt' | 'likeness' | 'imageNeighbours' | 'imageTownBias' | 'imageWater' | 'imageDistrictSize' | 'imageColour' | 'mono' | 'pens' | 'customBackground' | 'background'>;
 
-/**
- * Zone the ground in `box` (local metres) to look like the target through `cam`. The pens shape
- * the materials' colours, so they count here; the tone of what is drawn does not depend on them.
- */
 /** Settings masks set for parts of the picture, at a ground position. */
 export type ZoneLocal = Partial<Record<'likeness' | 'neighbours' | 'townBias' | 'water' | 'districtSize', (x: number, y: number) => number>>;
 
@@ -182,12 +179,18 @@ const PIN_COST = 1;
 /** What a pin's soft edge adds to every other label at its strongest, ΔE: about what the image says, so there the two weigh up the edge between them. */
 const PIN_PULL = 0.05;
 
-export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readonly number[], local: ZoneLocal = {}, pins: readonly ZonePin[] = []): Zones {
+/** Zone the ground in `box` (local metres) to fit the target through `cam`, with the shapes and pins drawn on the picture. */
+export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readonly number[], local: ZoneLocal = {}, pins: readonly ZonePin[] = [], shapes: readonly ZoneLayer[] = []): Zones {
   const cell = zoneCell(set.scale);
   const [bx0, by0, bx1, by1] = box;
   const W = Math.max(1, Math.ceil((bx1 - bx0) / cell));
   const H = Math.max(1, Math.ceil((by1 - by0) / cell));
   const n = W * H;
+  const K = LABELS.length;
+  const layers = shapes.map(({ label, weights }) => ({ label: L(label), weights })).reverse();
+  const held = layers.length ? new Int8Array(n).fill(-1) : null;
+  const soft = layers.length ? new Int32Array(n).fill(-1) : null;
+  const shares = new Float64Array(K);
   const likeness = Math.max(0, Math.min(1, set.likeness));
   // Masks can set Likeness for part of the picture; each superpixel takes the mean of its cells.
   const clamp01 = (f?: (x: number, y: number) => number) => f && ((x: number, y: number) => Math.max(0, Math.min(1, f(x, y))));
@@ -232,6 +235,22 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
       weight[c] = target.weight[t];
       const sx = cam.sx(x, y), sy = cam.sy(x, y, 0);
       shown[c] = sx >= target.x0 && sy >= target.y0 && sx < target.x0 + target.W * target.cell && sy < target.y0 + target.H * target.cell ? 1 : 0;
+      if (held && soft && shown[c]) {
+        // Where the shapes cover the picture completely, the zone with the largest visible share holds the cell.
+        let left = 1, winner = -1;
+        for (const layer of layers) {
+          const w = layer.weights[t];
+          if (!w) continue;
+          if (winner < 0) shares.fill(0);
+          const share = left * w;
+          shares[layer.label] += share;
+          if (winner < 0 || shares[layer.label] > shares[winner]) winner = layer.label;
+          left -= share;
+          if (left === 0) break;
+        }
+        if (left === 0) held[c] = winner;
+        else if (winner >= 0) soft[c] = t;
+      }
       dark[c] = weight[c] * (1 - target.tone[t]);
       // An edge anywhere under the cell counts: edges are thin and cells aren't.
       let e = 0;
@@ -248,8 +267,11 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   const urban = new Float32Array(n);
   for (let c = 0; c < n; c++) urban[c] = Math.max(0, Math.min(1, ((has[c] > 0.05 ? dark[c] / has[c] : 0.45) - 0.15) / 0.6));
 
-  const sp = slic(lab, W, H, Math.round(across / cell));
+  const sp = slic(lab, W, H, Math.round(across / cell), held);
   const count = sp.reduce((m, v) => Math.max(m, v + 1), 0);
+  const pinned = new Int8Array(count).fill(-1);
+  const votes = layers.length ? new Float32Array(count * K) : null;
+  const coverage = layers.length ? new Float32Array(count) : null;
 
   // What each superpixel looks like, and which superpixels touch, with how strong an edge runs between them.
   const area = new Float32Array(count);
@@ -270,6 +292,20 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
       const x = bx0 + (i + 0.5) * cell;
       const c = j * W + i, s = sp[c];
       area[s]++;
+      if (held && soft && votes && coverage) {
+        if (held[c] >= 0) pinned[s] = held[c];
+        else if (soft[c] >= 0) {
+          // Each shape sees the share the ones above it left. Add the cells' votes for each label.
+          let left = 1;
+          for (const layer of layers) {
+            const share = left * layer.weights[soft[c]];
+            votes[s * K + layer.label] += share;
+            left -= share;
+            if (left === 0) break;
+          }
+          coverage[s] += 1 - left;
+        }
+      }
       spWeight[s] += weight[c];
       spShown[s] += shown[c];
       spUrban[s] += urban[c];
@@ -301,8 +337,7 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
     districtSize[s] = local.districtSize ? districtSize[s] / area[s] : set.imageDistrictSize;
     for (let k = 0; k < lifts.length; k++) for (let ch = 0; ch < 3; ch++) spLab[k][s * 3 + ch] /= area[s];
   }
-  // Superpixels pinned to a label: those whose middle shows inside a pin's circle, and the one under its centre. Later pins win.
-  const pinned = new Int8Array(count).fill(-1);
+  // Ground pins take precedence over the shapes. Later pins win where their circles overlap.
   // Superpixels in a pin's soft edge lean towards its label, by how far in they lie (0 to 1).
   const leans = new Int8Array(count).fill(-1);
   const lean = new Float32Array(count);
@@ -388,7 +423,6 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   }
 
   // Data cost: the closest the label's material comes to the image, plus the priors.
-  const K = LABELS.length;
   const colours = LABELS.map((l) => LEVELS.map((v) => (BUILT.has(l) ? [0, 1] : [1]).map((w) => materialColour(l, v, w, seen))));
   const priorOf = (s: number) => 1 - 0.75 * (likeAt ? spLike[s] : likeness);
   const blueWater = new Float32Array(count);
@@ -440,6 +474,9 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
       else if (GREEN.has(l)) preference = -0.035 * townBias[s];
       else if (l === 'water') preference = blueWater[s] + 0.045 * waterBias[s];
       data[s * K + k] = spWeight[s] * (best - preference) + priorOf(s) * (BASE[l] + urb);
+      if (votes && coverage && coverage[s] && pinned[s] < 0) {
+        data[s * K + k] = data[s * K + k] * (1 - coverage[s] / area[s]) - PIN_PULL * votes[s * K + k] / area[s];
+      }
       if (pinned[s] >= 0 && pinned[s] !== k) data[s * K + k] += PIN_COST;
       else if (pinned[s] < 0 && leans[s] >= 0 && leans[s] !== k) data[s * K + k] += PIN_PULL * lean[s];
       if (pinned[s] < 0 && hinted[s] >= 0 && hinted[s] !== k) data[s * K + k] += hint[s];
@@ -449,6 +486,8 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   // Greedy by data, then iterated conditional modes with the neighbours, in a fixed order.
   const WATER = L('water');
   const SAND = L('sand');
+  // Away from shores, sand is only a candidate where a shape asks for it.
+  const sandHere = (s: number) => votes && votes[s * K + SAND] > 0;
   const WORKS = L('works');
   // What industry's share adds to its cost where it is drawn (below): settling counts it, while
   // clean-up's choice of a patch's next best label doesn't, so nothing merges into industry for it.
@@ -456,12 +495,12 @@ export function zone(target: Target, set: ZoneSettings, cam: Camera, box: readon
   const label = new Uint8Array(count);
   for (let s = 0; s < count; s++) {
     let best = 0;
-    for (let k = 1; k < K; k++) if (k !== SAND && data[s * K + k] < data[s * K + best]) best = k;
+    for (let k = 1; k < K; k++) if ((k !== SAND || sandHere(s)) && data[s * K + k] < data[s * K + best]) best = k;
     label[s] = best;
   }
-  // Sand comes only after, along real water (below).
+  // Naturally occurring sand comes only after, along real water (below).
   const cost = (s: number, k: number) => {
-    if (k === SAND) return Infinity;
+    if (k === SAND && !sandHere(s)) return Infinity;
     let c = data[s * K + k] - (k === WORKS ? bonus[s] : 0);
     if (nbAt) {
       for (const [t, w, , mix] of nbrs[s]) {
@@ -912,7 +951,7 @@ export function rejectSquares(ground: Uint8Array, W: number, H: number, cell: nu
  * SLIC superpixels (Achanta et al. 2012) on a grid of OKLab colours, about `S` cells across, made
  * connected. Returns each cell's superpixel, numbered from 0.
  */
-export function slic(lab: Float32Array, W: number, H: number, S: number): Int32Array {
+export function slic(lab: Float32Array, W: number, H: number, S: number, held: Int8Array | null = null): Int32Array {
   const n = W * H;
   const cx: number[] = [];
   const cy: number[] = [];
@@ -966,7 +1005,7 @@ export function slic(lab: Float32Array, W: number, H: number, S: number): Int32A
     }
   }
 
-  // Connected pieces, each its own superpixel; scraps join the one they touch first.
+  // Connected pieces, each its own superpixel. Even the scraps keep to their side of a shape's edge.
   const out = new Int32Array(n).fill(-1);
   const min = Math.max(1, (S * S) / 4);
   let next = 0;
@@ -982,7 +1021,7 @@ export function slic(lab: Float32Array, W: number, H: number, S: number): Int32A
       const c = queue[h];
       const x = c % W;
       for (const d of [x > 0 ? c - 1 : -1, x < W - 1 ? c + 1 : -1, c - W, c + W]) {
-        if (d < 0 || d >= n) continue;
+        if (d < 0 || d >= n || (held && held[d] !== held[start])) continue;
         if (out[d] < 0 && assign[d] === q) {
           out[d] = next;
           queue.push(d);

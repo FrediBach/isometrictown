@@ -131,6 +131,14 @@ describe('masks from storage or a link', () => {
     const masks = [left({ values: { abandon: 0.8 } }), { ...newMask('polygon', [], pic.w, pic.h), id: 'p2', round: 0.4, values: { likeness: 1 } }];
     expect(validMasks(JSON.parse(JSON.stringify(masks)))).toEqual(masks);
   });
+
+  test('known zone choices survive and unknown zones leave the rest of their mask intact', () => {
+    const mask = left({ zone: 'towers', values: { trees: 0.5 } });
+    expect(validMasks([mask])).toEqual([mask]);
+    for (const zone of ['airport', 'constructor', 1]) {
+      expect(validMasks([{ ...mask, zone }])).toEqual([left({ values: mask.values })]);
+    }
+  });
 });
 
 describe('duplicating and mirroring', () => {

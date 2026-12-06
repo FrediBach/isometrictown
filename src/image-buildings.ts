@@ -165,6 +165,26 @@ const within = (ring: number[], lot: number[]) => {
   const [cx, cy] = centre(ring);
   return pointInRing(cx, cy, lot);
 };
+
+/** Keep workshops inside industry. A cell's corners reach half a diagonal beyond its centre. */
+function industrialGround(ring: number[], z: Zones): boolean {
+  let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+  for (let k = 0; k < ring.length; k += 2) {
+    const i = Math.floor((ring[k] - z.x0) / z.cell), j = Math.floor((ring[k + 1] - z.y0) / z.cell);
+    left = Math.min(left, i); right = Math.max(right, i);
+    bottom = Math.min(bottom, j); top = Math.max(top, j);
+  }
+  if (left < 0 || bottom < 0 || right >= z.W || top >= z.H) return false;
+  for (let j = bottom; j <= top; j++) {
+    for (let i = left; i <= right; i++) {
+      if (LABELS[z.label[j * z.W + i]] === 'works') continue;
+      const x = z.x0 + (i + 0.5) * z.cell, y = z.y0 + (j + 0.5) * z.cell;
+      if (pointInRing(x, y, ring) || toRing(x, y, ring) <= z.cell * Math.SQRT1_2) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * A lot's front, along the street: where it starts, the unit along it, the unit inwards, and its
  * length. A lot spanning a corner fronts along its longer leg.
@@ -1456,6 +1476,9 @@ const FRONTAGE: Partial<Record<Label, Frontage>> = {
   towers: { lot: [95, 70], width: [18, 24], depth: [18, 24], back: [20, 14], building: 'apartments' },
   works: { lot: [75, 55], width: [40, 55], depth: [28, 45], back: [12, 8], building: 'industrial' },
 };
+/** Smaller industrial premises, with a loading yard in front and space beside the hall. */
+const WORKSHOP: Frontage = { lot: [34, 30], width: [21, 24], depth: [13, 18], back: [6, 5], building: 'industrial' };
+const MIN_WORKSHOP_FRONT = 20;
 
 /**
  * Buildings set along both sides of every street, the busiest first, where the blocks left the
@@ -1488,9 +1511,14 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
   const workshops: { ring: number[]; zone: number; parent: number }[] = [];
   const wings: { lot: Pick<Lot, 'o' | 'i' | 'depth'>; plan: number[]; depth: number; parent: number; laid: number; zone: number; record?: FrontageLot }[] = [];
   let index = 0;
-  for (const wi of order) {
+  const industrialWays = new Set<number>();
+  for (const wi of order) along(wi, false);
+  // Full-size halls and the other streets take their ground first. The smaller premises use the gaps.
+  for (const wi of industrialWays) along(wi, true);
+
+  function along(wi: number, compact: boolean): void {
     const w = ways[wi];
-    if (w.bridge) continue;
+    if (w.bridge) return;
     const p = w.pts;
     // Distance along the street at each point, and the point at any distance.
     const cum = [0];
@@ -1519,7 +1547,8 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
         const uy = (gy - fy) / len;
         const probe = zoneAt(fx - uy * sideSign * (w.width / 2 + pavementOf(w.cls) + 6), fy + ux * sideSign * (w.width / 2 + pavementOf(w.cls) + 6));
         const label = probe < 0 ? undefined : LABELS[z.label[probe]];
-        const f = label && FRONTAGE[label];
+        if (label === 'works' && !compact) industrialWays.add(wi);
+        const f = compact ? (label === 'works' ? WORKSHOP : undefined) : label && FRONTAGE[label];
         if (!f || !label) {
           s += 6;
           continue;
@@ -1531,7 +1560,8 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
         const at = (r: [number, number]) => r[0] + (r[1] - r[0]) * level;
         const row = f.width[1] === 0;
         const span = f.lot[0] + (f.lot[1] - f.lot[0]) * home;
-        const lot = row ? Math.max(span, ROW_LOT_MM / c.mmPerMetre) : span;
+        const lot = compact ? Math.min(span, total - 4 - s) : row ? Math.max(span, ROW_LOT_MM / c.mmPerMetre) : span;
+        if (compact && lot < MIN_WORKSHOP_FRONT) break;
         if (s + lot > total - 4) break;
         const [ax, ay] = pointAt(s);
         const [bx, by] = pointAt(s + lot);
@@ -1564,7 +1594,7 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
           const [n1x, n1y] = normal(s + lot);
           q = [ax + n0x * back, ay + n0y * back, bx + n1x * back, by + n1y * back, bx + n1x * (back + depth), by + n1y * (back + depth), ax + n0x * (back + depth), ay + n0y * (back + depth)];
         } else {
-          const width = Math.min(chord - 2, at(f.width) + 2 * (r(14022) - 0.5));
+          const width = Math.min(chord - (compact ? 5 : 2), at(f.width) + 2 * (r(14022) - 0.5));
           const s0 = (chord - width) / 2;
           const fr = [ax + cx0 * s0 + nx * back, ay + cy0 * s0 + ny * back, ax + cx0 * (s0 + width) + nx * back, ay + cy0 * (s0 + width) + ny * back];
           q = [...fr, fr[2] + nx * depth, fr[3] + ny * depth, fr[0] + nx * depth, fr[1] + ny * depth];
@@ -1572,7 +1602,7 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
         // Corners counter-clockwise, still starting on the street side.
         if (ringArea(q) < 0) q = [q[2], q[3], q[0], q[1], q[6], q[7], q[4], q[5]];
         const [qx, qy] = [(q[0] + q[4]) / 2, (q[1] + q[5]) / 2];
-        if (inBox(qx, qy, MARGIN) && free(q, z.label[probe])) {
+        if (inBox(qx, qy, MARGIN) && free(q, z.label[probe]) && (!compact || industrialGround(q, z))) {
           const [lo, hi] = STOREYS[label] ?? [1, 2];
           const st = Math.max(lo, Math.min(hi, Math.round(lo + (hi - lo) * level + (r(14025) - 0.5) * 0.9)));
           const warm = tuned?.warmth ?? z.warmth[probe];
@@ -1617,7 +1647,8 @@ function frontages(c: BuildContext, out: Built, add: (p: Plan) => boolean, optio
             const record = options?.record && { ring: q, label, level, warmth: roof === 'flat' ? 0 : 1, way: wi, side: sideSign, index: plot };
             if (wing) wings.push({ ...wing, parent: out.buildings.length - 1, laid: c.laid.count - 1, zone: z.label[probe], record });
             if (c.density && plots) {
-              plots[out.buildings.length - 1] = { empty: vacant(c.density.change(qx, qy), qx, qy, vary), row, fits: (p) => free(p, z.label[probe], true), record };
+              const fits = (p: number[]) => free(p, z.label[probe], true) && (!compact || industrialGround(p, z));
+              plots[out.buildings.length - 1] = { empty: vacant(c.density.change(qx, qy), qx, qy, vary), row, fits, record };
             } else if (record) options?.record?.push(record);
           }
         }

@@ -61,7 +61,7 @@ export type Settings = {
   imageHighlight: number;
   /** How far the image may bend the rules that keep the town ordinary, 0 to 1. */
   likeness: number;
-  /** Shapes on the picture that set some of the settings differently there, in order; see `src/image-masks.ts`. */
+  /** Shapes on the picture that guide zoning, adjust settings or tint the source, in stacking order. */
   imageMasks: ImageMask[];
   /** Things from the catalogue placed by hand on the picture, which the town is laid out round; see `src/image-pins.ts`. */
   imagePins: ImagePin[];
