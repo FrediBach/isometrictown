@@ -49,8 +49,8 @@ const kinds = {
   ferrisWheel: { label: 'Ferris wheel', entry: 'ferrisWheel', stage: 'build', host: 'park', note: 'A spoked observation wheel with hanging gondolas on two trestles.', hint: 'Try a park or an open plot with room between paths and streets.' },
   bandstand: { label: 'Bandstand', entry: 'bandstand', stage: 'build', host: 'park', note: 'An octagonal park bandstand with an open colonnade and a bell-shaped roof.', hint: 'Try a park or an open plot with room between paths and streets.' },
   castle: { label: 'Castle keep', entry: 'castles', stage: 'site', note: 'A freestanding keep with battlements on a dry plot.', hint: 'Try open ground beside a street, path or park.' },
-  fountain: { label: 'Fountain', entry: 'fountains', stage: 'site', host: 'square', note: 'A fountain on a square. Select a square pin first to place it there, or choose a site for a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
-  statue: { label: 'Statue', entry: 'fountains', stage: 'site', host: 'square', note: 'A statue on a plinth. It can stand on the selected square or on a small square of its own.', hint: 'Try a square or open ground beside a path, street or park.' },
+  fountain: { label: 'Fountain', entry: 'fountains', stage: 'site', host: 'square', note: 'A tiered cascade or a crown of water jets. Select a square pin to place it there, or let the seed choose a compact paved surround or bare ground.', hint: 'Try a square or open ground beside a path, street or park.' },
+  statue: { label: 'Statue', entry: 'fountains', stage: 'site', host: 'square', note: 'A winged figure or a standard bearer on a stepped plinth. It can stand on the selected square, on a small paved surround or directly on the ground.', hint: 'Try a square or open ground beside a path, street or park.' },
   parking: { label: 'Car park', entry: 'parking', stage: 'site', note: 'An off-street car park with a marked row of bays and an access aisle.', hint: 'Try a street with enough dry ground alongside for the bays.' },
   cemetery: { label: 'Cemetery', entry: 'cemeteries', stage: 'build', note: 'A burial ground with rows of headstones on a clear plot.', hint: 'Try open ground between streets.' },
   worship: { label: 'Place of worship', entry: 'kind-worship', stage: 'site', note: 'A church, mosque or temple, as the style has it, on the lot nearest the pin, or on a site of its own beside the nearest street, with a churchyard where there is room.' },
@@ -98,6 +98,15 @@ const kinds = {
 /** Catalogue entries, placement stages and descriptions for every supported pin. */
 export const PIN_KINDS: Record<PinKindId, PinKind> = kinds;
 export const PIN_KIND_IDS = Object.keys(PIN_KINDS) as PinKindId[];
+
+/**
+ * Dimensions of hand-placed monuments in metres. The footprint includes the basin or plinth,
+ * and the court leaves a narrow walk round it when the pin provides paving of its own.
+ */
+export const MONUMENT_SIZE = {
+  fountain: { footprint: 9.6, court: 14, height: 6.4 },
+  statue: { footprint: 6.8, court: 10, height: 10.2 },
+} as const;
 
 /** Highest point of each hand-placed attraction in metres, including finials and pennants. */
 export const ATTRACTION_HEIGHT = { circus: 17, windmill: 22, ferrisWheel: 34, bandstand: 10 } as const;

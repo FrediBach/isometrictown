@@ -1,4 +1,6 @@
 import { car, heightScaleAt, newSolid, prism, type Build, type Solid } from './buildings';
+import { MONUMENT_SIZE } from './image-pins';
+import { pinnedMonument } from './monuments';
 import { pointInRing, ringArea } from './geo';
 import { onMask, place, rect, slab, type Extra } from './infra';
 import type { Masks } from './nature';
@@ -857,15 +859,16 @@ export function squares(B: Build, paper: Paper, town: Town, M: Masks): Extra {
   const lines: { pen: number; pts: number[] }[] = [];
   const ordinary = shows(B.cam, LOD.fountain);
   if (!ordinary && !town.squareMonuments?.length) return { solids, draw: () => {} };
-  const sites: { r: Rect; area: number; kind?: 'fountain' | 'statue' }[] = [];
+  const sites: { r: Rect; area: number; kind?: 'fountain' | 'statue'; pinned?: boolean }[] = [];
   for (const [i, sq] of town.plazas.entries()) {
     const outer = sq[0].pts;
     const pinned = town.squareMonuments?.filter(m => m.plaza === i);
     if (pinned?.length) {
       const r = bestRect(outer).rect;
       if (r) for (const m of pinned) {
-        if (shows(B.cam, LOD.fountain, m.kind === 'fountain' ? 6.8 : 5.95))
-          sites.push({ r: { ...r, cx: m.x, cy: m.y }, area: 0, kind: m.kind });
+        const size = m.pin ? Math.max(MONUMENT_SIZE[m.kind].height, MONUMENT_SIZE[m.kind].footprint) : m.kind === 'fountain' ? 6.8 : 5.95;
+        if (shows(B.cam, LOD.fountain, size))
+          sites.push({ r: { ...r, cx: m.x, cy: m.y }, area: 0, kind: m.kind, pinned: !!m.pin });
       }
       continue;
     }
@@ -877,16 +880,20 @@ export function squares(B: Build, paper: Paper, town: Town, M: Masks): Extra {
     const { rect: r } = bestRect(outer);
     if (r && r.w >= 14 && pointInRing(r.cx, r.cy, outer)) sites.push({ r, area });
   }
-  for (const { r, area, kind } of sites) {
+  for (const { r, area, kind, pinned } of sites) {
     const [k0, k1] = B.key(r.cx, r.cy);
     const h = (k: number) => hash(k0, k1, B.set.seed, 760 + k);
     const { cx: x, cy: y } = r;
     if (onMask(paper, M.foot, x, y) || onMask(paper, M.water, x, y)) continue;
+    if (pinned && kind) {
+      solids.push(pinnedMonument(B, kind, r));
+      continue;
+    }
     const s = newSolid();
     if (kind) s.facet = kind;
     if (kind ? kind === 'fountain' : h(0) < 0.6) {
       // A round basin, a column carrying a bowl, and water falling from it.
-      // Pinned fountains have eight metres kept clear for a basin and its jets.
+      // The town’s own monuments have eight metres kept clear for a basin and its jets.
       const R = kind ? 3.4 : Math.min(Math.max(2.5, Math.sqrt(area) * (0.05 + h(1) * 0.02)), 7, r.w * 0.2);
       if (B.set.source === 'image') {
         imageFountain(B, s, r, R, kind ? s.lines : lines);

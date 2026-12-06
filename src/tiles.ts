@@ -108,8 +108,8 @@ export type Town = {
   green: Shape[];
   wood: Shape[];
   plazas: Shape[];
-  /** Monuments in pedestrian squares, placed by hand (`pin`) or by the town in image mode. The index is into plazas. */
-  squareMonuments?: { pin?: string; kind: 'fountain' | 'statue'; plaza: number; x: number; y: number }[];
+  /** Monuments in pedestrian squares, placed by hand (`pin`) or by the town in image mode. The index is into plazas. A freestanding pin records its own surround; with none, the ring reserves only the monument’s ground. */
+  squareMonuments?: { pin?: string; surround?: 'square' | 'round' | 'hexagon' | 'none'; kind: 'fountain' | 'statue'; plaza: number; x: number; y: number }[];
   ways: Way[];
   pois: Poi[];
   /** House-number points as flat [x, y, ...]. */

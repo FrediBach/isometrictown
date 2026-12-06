@@ -661,8 +661,8 @@ const ENTRIES_BY_HAND: Entry[] = [
     name: 'Fountains and statues',
     source: ['invented'],
     what: 'A fountain or a statue on a plinth in the middle of a square. Image-town fountains have oval or polygonal basins with arcing jets or a raised bowl.',
-    how: 'Squares between 400 and 40,000 m² wide enough to hold one: a fountain in six of ten, a statue in the rest. In image mode a town also closes the view down a long straight street that ends in a T with a fountain or statue on a small square across its head, puts one in front of a town hall with no square, and a memorial beside a village church in the styles that have the habit; one no spot on its square would show is left out. Pin either monument on a square or give it a small square of its own.',
-    lod: ['fountain'],
+    how: 'Squares between 400 and 40,000 m² wide enough to hold one: a fountain in six of ten, a statue in the rest. In image mode a town also closes the view down a long straight street that ends in a T with a fountain or statue on a small square across its head, puts one in front of a town hall with no square, and a memorial beside a village church in the styles that have the habit; one no spot on its square would show is left out. Pin a tiered cascade, jet fountain, winged figure or standard bearer on a square. A freestanding pin gets compact square, round or hexagonal paving, or bare ground, as the seed chooses.',
+    lod: ['fountain', 'monumentDetail'],
     strokes: ['streets:squares'],
   },
   {

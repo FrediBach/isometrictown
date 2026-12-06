@@ -181,7 +181,9 @@ export function render(town: Town, set: Settings, frame: Frame, style: Style, on
   }
   for (const s of town.green) paper.fillMask(M.green, s.map((r) => r.pts));
   for (const s of town.wood) paper.fillMask(M.wood, s.map((r) => r.pts));
-  fillRoads(paper, town.ways, town.plazas, M.road);
+  const bare = new Set(town.squareMonuments?.filter(m => m.surround === 'none').map(m => m.plaza));
+  const paving = bare.size ? town.plazas.filter((_, i) => !bare.has(i)) : town.plazas;
+  fillRoads(paper, town.ways, paving, M.road);
   fillRoads(paper, town.runways, town.aprons, M.road);
   const G = set.ground ? at('ground', () => planGround(B, paper, town)) : null;
   // The title is placed before the buildings, so the ones it stands in can make way.
@@ -441,7 +443,7 @@ export function render(town: Town, set: Settings, frame: Frame, style: Style, on
   if (set.abandon > 0 && set.ground) withPen('ground', () => { wildGrass(B, paper, G, M, ruinCore, toAbs, fromAbs); }, 'wild-grass');
   withPen('streets', () => { curbs(paper, town.ways, M, B); }, 'kerbs');
   if (set.abandon > 0) withPen('streets', () => { cracks(B, paper, town.ways, M); }, 'cracks');
-  withPen('streets', () => { outline(paper, LINEWORK, town.plazas, M.road); }, 'plazas');
+  withPen('streets', () => { outline(paper, LINEWORK, paving, M.road); }, 'plazas');
   if (set.rails) withPen('rails', () => { railways(B, paper, town.ways, M); });
   if (set.paths) withPen('paths', () => { footpaths(B, paper, town.ways, M, G?.land); });
   if (set.lamps && at('lamps', () => shows(cam, LOD.lamp))) withPen('lamps', () => { counts.lamps = lamps(B, paper, town.ways, M); });

@@ -2,7 +2,9 @@ import { expect, test } from 'vitest';
 import { selectPicture, toImageMode } from '@/app/model';
 import { imageScene } from '@/image';
 import { centre, inShape, overlapsSite } from '@/image-check';
-import { newPin } from '@/image-pins';
+import { MONUMENT_SIZE, newPin } from '@/image-pins';
+import { render } from '@/render';
+import { empty } from '@/tiles';
 import { DEFAULT_SETTINGS } from '@/settings';
 import { drawImage, passesWithin } from '../support/draw';
 import { fixturePicture, PICTURES } from '../support/pictures';
@@ -74,4 +76,26 @@ test('a pin surrounded by water cannot take credit for an unrelated monument', (
   const { town, pins } = imageScene(picture, { ...defaults, imagePins: [lake, castle, fountain, statue] });
   expect(pins).toEqual({ [lake.id]: true, [castle.id]: false, [fountain.id]: false, [statue.id]: false });
   expect((town.squareMonuments ?? []).filter(m => m.pin)).toEqual([]);
+});
+
+test('freestanding pins draw compact square, round, hexagonal and unpaved sites across seeds', () => {
+  for (const kind of ['fountain', 'statue'] as const) {
+    const pin = newPin(kind, [], 0.29, 0.73);
+    for (const [seed, surround] of [[1, 'square'], [2, 'hexagon'], [7, 'round'], [10, 'none']] as const) {
+      const scene = imageScene(picture, { ...defaults, scale: 1000, seed, imageAmenities: 0, imagePins: [pin] });
+      const m = scene.town.squareMonuments!.find(m => m.pin === pin.id)!;
+      expect(m.surround).toBe(surround);
+      const shape = scene.town.plazas[m.plaza], pts = shape[0].pts;
+      expect(pts.length / 2).toBe(surround === 'square' ? 4 : surround === 'hexagon' ? 6 : 32);
+      const width = surround === 'none' ? MONUMENT_SIZE[kind].footprint : MONUMENT_SIZE[kind].court;
+      const maxRadius = Math.max(...pts.filter((_, i) => i % 2 === 0).map((x, i) => Math.hypot(x - m.x, pts[i * 2 + 1] - m.y)));
+      expect(maxRadius).toBeCloseTo(surround === 'square' ? width / Math.SQRT2 : width / 2);
+      // Isolate the reserved site to distinguish its paving from other squares in the town.
+      const tally = new Map<string, number[][]>();
+      render({ ...empty(), plazas: [shape], squareMonuments: [{ ...m, plaza: 0 }] },
+        scene.set, scene.frame, scene.style, undefined, scene.region.left, tally);
+      expect((tally.get('streets:plazas') ?? []).length > 0).toBe(surround !== 'none');
+      expect((tally.get('streets:squares/' + kind) ?? []).length).toBeGreaterThan(3);
+    }
+  }
 });

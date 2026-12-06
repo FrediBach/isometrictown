@@ -119,6 +119,7 @@ export const LOD = {
   port: { m: 12, mm: 1.44, what: 'Quayside cranes and containers' },
   attraction: { m: 18, mm: 1.6, what: 'Visitor attractions: height' },
   attractionDetail: { m: 2.4, mm: 1.25, what: 'Visitor attractions: sail lattice, gondolas and roof trim' },
+  monumentDetail: { m: 2, mm: 0.95, what: 'Pinned monuments: basin lip, spray and sculpted folds' },
   fountain: { m: 4, mm: 1.2, what: 'Fountains and statues on squares' },
   busStop: { m: 3, mm: 1.2, what: 'Bus shelters' },
   fuel: { m: 12, mm: 3, what: 'Petrol station canopies' },
