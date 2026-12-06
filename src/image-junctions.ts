@@ -329,9 +329,11 @@ export function schoolApproach(b: Building, ways: readonly Way[], crossings: Con
     blocked: (line: number[]) => boolean): SchoolApproach {
   const site = b.school!, hall = b.shape[0].pts, school = centre(hall);
   const from = site.host === 'lot' ? site.gate : site.entrance;
-  const result: SchoolApproach = { school, from, streetPoint: null, outcome: 'no gate' };
-  if (!from) return result;
-  if (!wanted(...from)) return { ...result, outcome: 'not requested' };
+  const requested = from && wanted(...from);
+  let streetPoint: SchoolApproach['streetPoint'] = null;
+  const report = (access: SchoolApproach['access'], outcome: SchoolApproach['outcome']): SchoolApproach =>
+    ({ school, from, streetPoint, access, outcome: from && !requested ? 'not requested' : outcome });
+  if (!from) return report('no gate', 'no gate');
   const [x, y] = from;
   // The first wall faces the street on a lot. A street-side hall can have either winding.
   let nx = hall[3] - hall[1], ny = hall[0] - hall[2], reach = NEED_REACH;
@@ -343,28 +345,30 @@ export function schoolApproach(b: Building, ways: readonly Way[], crossings: Con
     if (site.footway) reach = Math.hypot(site.footway[2] - x, site.footway[3] - y) + 1e-6;
   }
   const length = Math.hypot(nx, ny);
-  if (!length) return { ...result, outcome: 'no facing street' };
+  if (!length) return report('no facing street', 'no facing street');
   nx /= length;
   ny /= length;
   const first = firstGroundWay(ways, x, y, nx, ny, reach);
-  if (!first) return { ...result, outcome: 'no facing street' };
+  if (!first) return report('no facing street', 'no facing street');
   const { way: hit, segment, part, distance } = first;
   reach = distance;
   const p = hit.pts;
-  result.streetPoint = [x + reach * nx, y + reach * ny];
-  if (hit.kind !== 'road' || hit.cls === 'service' || hit.sub === 'pedestrian') return { ...result, outcome: 'unsuitable way' };
-  if (Math.abs(nx * (p[segment + 3] - p[segment + 1]) - ny * (p[segment + 2] - p[segment])) < 1e-9) return { ...result, outcome: 'unsuitable way' };
-  if (site.host === 'street' && p !== site.street && (p.length !== site.street.length || !p.every((v, i) => v === site.street[i]))) return { ...result, outcome: 'different street' };
+  streetPoint = [x + reach * nx, y + reach * ny];
+  if (hit.kind !== 'road') return report('unsuitable way', 'unsuitable way');
+  if (Math.abs(nx * (p[segment + 3] - p[segment + 1]) - ny * (p[segment + 2] - p[segment])) < 1e-9) return report('unsuitable way', 'unsuitable way');
+  const unsuitable = hit.cls === 'service' || hit.sub === 'pedestrian';
+  if (site.host === 'street' && p !== site.street && (p.length !== site.street.length || !p.every((v, i) => v === site.street[i]))) return report('different street', unsuitable ? 'unsuitable way' : 'different street');
   let before = 0;
   for (let k = 0; k < segment; k += 2) before += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
   before += part * Math.hypot(p[segment + 2] - p[segment], p[segment + 3] - p[segment + 1]);
-  if (Math.min(before, lengthOf(p) - before) < NEED_END) return { ...result, outcome: 'near junction' };
-  if (!onSheet(...result.streetPoint) || !onSheet(...from)) return { ...result, outcome: 'off sheet' };
+  const crossingLimit = unsuitable ? 'unsuitable way' : Math.min(before, lengthOf(p) - before) < NEED_END ? 'near junction' : null;
+  if (!onSheet(...streetPoint) || !onSheet(...from)) return report('off sheet', crossingLimit ?? 'off sheet');
   // Step off the school's own wall before testing for intervening footprints.
-  if (blocked([x + nx * 1e-6, y + ny * 1e-6, ...result.streetPoint])) return { ...result, outcome: 'blocked' };
-  const [cx, cy] = result.streetPoint;
-  if (crossings.some(c => Math.hypot(c.x - cx, c.y - cy) < NEED_APART)) return { ...result, outcome: 'near crossing' };
-  return { ...result, outcome: 'added' };
+  if (blocked([x + nx * 1e-6, y + ny * 1e-6, ...streetPoint])) return report('blocked', crossingLimit ?? 'blocked');
+  if (crossingLimit) return report('clear', crossingLimit);
+  const [cx, cy] = streetPoint;
+  if (crossings.some(c => Math.hypot(c.x - cx, c.y - cy) < NEED_APART)) return report('clear', 'near crossing');
+  return report('clear', 'added');
 }
 
 /**

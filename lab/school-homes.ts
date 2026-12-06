@@ -52,7 +52,7 @@ export function schoolHomeCells(h: Homes, allocations: Catchment[], tags: readon
 
 /** Centreline distance for each sampled home with known street access, and the longest measured trace. */
 export function schoolStreetLegs(network: StreetDistances, approach: SchoolApproach | null, cells: Credit[], radius: number | null) {
-  const checked = approach?.outcome === 'added' || approach?.outcome === 'near crossing';
+  const checked = approach?.access === 'clear';
   const route = checked && approach.streetPoint ? network.towards(approach.streetPoint) : null;
   const schoolStatus = !checked ? 'no checked school approach' : route ? 'matched' : 'unmatched school street point';
   let measuredHomes = 0, beyondRadiusHomes = 0, unresolvedHomes = 0;

@@ -134,7 +134,12 @@ test('a school crosses the street its gate faces, with a clear approach and room
   }
   expect(at([{ ...front, bridge: true }]).outcome).toBe('no facing street');
   expect(at([front, { kind: 'rail', cls: 'rail', width: 0, pts: [0, 0, 100, 0], bridge: true }]).outcome).toBe('added');
-  expect(at([{ ...front, pts: [44, -10, 100, -10] }]).outcome).toBe('near junction');
+  const near = { ...front, pts: [44, -10, 100, -10] };
+  expect(at([near])).toMatchObject({ access: 'clear', outcome: 'near junction' });
+  expect(at([near], true)).toMatchObject({ access: 'blocked', outcome: 'near junction' });
+  expect(at([{ ...front, cls: 'service' }])).toMatchObject({ access: 'clear', outcome: 'unsuitable way' });
+  expect(schoolApproach(school, [front], [], () => false, () => true, () => false))
+    .toMatchObject({ access: 'clear', outcome: 'not requested', streetPoint: [50, -10] });
   expect(at([front], true).outcome).toBe('blocked');
   school.school = { host: 'street', entrance: [50, 10], footway: [50, 10, 50, -10], street: front.pts, segmentOffset: 0, yard: null, pinId: null };
   expect(at([front]).outcome).toBe('added');

@@ -43,6 +43,8 @@ export type WayKind = 'road' | 'rail' | 'path';
 /** Where an image school sought a crossing, and what happened on its direct approach. */
 export type SchoolApproach = {
   school: [number, number]; from: [number, number] | null; streetPoint: [number, number] | null;
+  /** Whether the gate reaches its street, independently of zebra crossing placement. */
+  access: 'no gate' | 'no facing street' | 'different street' | 'unsuitable way' | 'blocked' | 'off sheet' | 'clear';
   outcome: 'no gate' | 'not requested' | 'no facing street' | 'different street' | 'unsuitable way' | 'near junction' | 'blocked' | 'off sheet' | 'near crossing' | 'added';
 };
 /** Junctions with traffic signals, as flat [x, y, …] at the street ends meeting there, and pedestrian crossings on the streets. */

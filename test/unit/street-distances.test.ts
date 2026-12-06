@@ -28,7 +28,7 @@ test('school street diagnostics retain unresolved credits and count detours beyo
   const network = new StreetDistances(graph);
   const cells = [10, 45].map((x, i) => ({ centre: [x, 5] as [number, number], homes: i + 0.5,
     residence: { position: [x, 6] as [number, number], frontage: [x, 4] as [number, number], streetPoint: [x, 0] as [number, number] } }));
-  const result = schoolStreetLegs(network, { outcome: 'near crossing', school: [50, 32], from: [50, 31], streetPoint: [50, 30] },
+  const result = schoolStreetLegs(network, { access: 'clear', outcome: 'near junction', school: [50, 32], from: [50, 31], streetPoint: [50, 30] },
     [...cells, { centre: [100, 100], residence: null, homes: 2 }], 60);
   expect(result.streets).toMatchObject({ measuredHomes: 2, beyondRadiusHomes: 0.5, unresolvedHomes: 2,
     longest: { cell: [10, 5], metres: 70, points: [10, 0, 50, 0, 50, 30] } });
