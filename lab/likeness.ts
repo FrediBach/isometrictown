@@ -398,11 +398,12 @@ function schoolMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>): s
       elements.push(`<polyline points="${project(scene, s.street).join(' ')}" fill="none" stroke="#888" stroke-width="${scene.cam.s}"/>`);
     }
     shape(s.footprint, '#555', true);
-    if (s.host === 'lot') shape(s.pitch, '#709365', true);
-    else {
-      shape(s.footway, '#3676a0', false);
-      dot(s.entrance, '#3676a0');
-    }
+    if (s.host === 'lot') {
+      shape(s.pitch, '#709365', true);
+      if (s.gate) shape([...s.entrance, ...s.gate], '#3676a0', false);
+    } else shape(s.footway, '#3676a0', false);
+    dot(s.entrance, '#3676a0');
+    if (s.host === 'lot') dot(s.gate, '#247449');
     dot(s.crossingAdded, '#bb452b');
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]), pad = 5 * scene.cam.s;
     const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad;

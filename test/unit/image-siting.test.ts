@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { amenityFactor, choose, Coverage, homesOf, rankOf, realisedSchoolCatchments, settlementAt, settlementNear, Supply, type Catchment } from '@/image-siting';
 import { LABELS, type Label } from '@/image-tone';
+import type { SchoolGround } from '@/tiles';
 import type { Zones } from '@/image-zones';
 
 /** A land plan of `W` × `H` cells of 4 m, meadow except where `paint` names a label. */
@@ -106,7 +107,7 @@ test('an unbuilt school releases its homes to the next school in reach', () => {
   expect(planned[0].homes).toBeGreaterThan(0);
   expect(planned[1].homes).toBe(0);
   const yard = [180, 180, 220, 180, 220, 220, 180, 220];
-  const school = { host: 'lot' as const, yard, pinId: null, frontage: yard.slice(0, 4), pitch: null };
+  const school: SchoolGround = { host: 'lot', yard, pinId: null, entrance: [200, 180], gate: [200, 180], frontage: yard.slice(0, 4), pitch: null };
   const actual = realisedSchoolCatchments(h, planned, [{ school, shape: [{ pts: yard, seam: new Uint8Array(4) }], h: 9, min: 0 }]);
   expect(actual[0]).toMatchObject({ homes: 0, furthestHomeCell: null });
   expect(actual[1].homes).toBeCloseTo(planned[0].homes);

@@ -194,6 +194,28 @@ function frontOf(l: Lot): { A: [number, number]; u: [number, number]; v: [number
   return { A: [ax, ay], u, v: [-u[1], u[0]], L };
 }
 
+/** Follow the outward normal of the fitted hall's first (street-facing) wall to the yard boundary.
+ * A frontage hit gives a gate. A side or rear boundary cannot give access to the street. */
+function schoolGate(hall: number[], yard: number[], frontage: number[]) {
+  const entrance: [number, number] = [(hall[0] + hall[2]) / 2, (hall[1] + hall[3]) / 2];
+  // A concave frontage can pass behind the middle of an otherwise fitted wall.
+  if (!pointInRing(...entrance, yard) && toRing(...entrance, yard) > 1e-8) return { entrance, gate: null };
+  const nx = hall[3] - hall[1], ny = hall[0] - hall[2];
+  let nearest = Infinity, gate: [number, number] | null = null;
+  for (let i = 0; i < yard.length; i += 2) {
+    const j = (i + 2) % yard.length;
+    const dx = yard[j] - yard[i], dy = yard[j + 1] - yard[i + 1];
+    const det = nx * dy - ny * dx;
+    if (Math.abs(det) < 1e-10) continue;
+    const x = yard[i] - entrance[0], y = yard[i + 1] - entrance[1];
+    const along = (x * ny - y * nx) / det, out = (x * dy - y * dx) / det;
+    if (along < 0 || along > 1 || out < -1e-10 || out >= nearest) continue;
+    nearest = out;
+    gate = i + 2 < frontage.length ? [yard[i] + along * dx, yard[i + 1] + along * dy] : null;
+  }
+  return { entrance, gate };
+}
+
 /** Whether a lot's back is about as long as its front, so a plan laid on it isn't squeezed into a wedge. */
 function squareish(l: Lot): boolean {
   let o = 0;
@@ -314,7 +336,7 @@ export function buildingsOf(blocks: Block[], c: BuildContext, frontageOptions?: 
       }
       if (q && l.use === 'school') {
         const pitch = pitchBy(q.ring, u, c);
-        return [{ ring: q.ring, school: { host: 'lot', pinId: l.schoolPin ?? null, yard: ring, frontage: l.o, pitch }, h: (2 + Math.round(r(14045))) * style.floor, building: 'school', roof: 'flat' }];
+        return [{ ring: q.ring, school: { host: 'lot', pinId: l.schoolPin ?? null, yard: ring, frontage: l.o, ...schoolGate(q.ring, ring, l.o), pitch }, h: (2 + Math.round(r(14045))) * style.floor, building: 'school', roof: 'flat' }];
       }
       if (q) return [{ ring: q.ring, h: (4 + Math.round(2 * r(14091))) * style.floor, building: 'hospital', roof: 'flat', poi: { x: 0, y: 0, cls: 'hospital', sub: 'hospital' } }];
     }

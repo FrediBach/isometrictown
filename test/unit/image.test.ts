@@ -539,15 +539,23 @@ describe('blocks and lots', () => {
     const block = { lots: [lot], face: ring, rim: ring, court: null, label: lot.label, level: lot.level, depth: lot.depth };
     const cam = new Camera(DEFAULT_SETTINGS);
     const park = [{ pts: [65, -40, 185, -40, 185, 80, 65, 80], seam: new Uint8Array(4) }];
-    const build = (parks: typeof park[], laid = new Footprints()) => buildingsOf([block], { cam, set: DEFAULT_SETTINGS, target: readImage(PICTURES.gradient(), DEFAULT_SETTINGS, cam.rect),
+    const build = (parks: typeof park[], laid = new Footprints(), schoolLot = lot) => buildingsOf([{ ...block, lots: [schoolLot] }], { cam, set: DEFAULT_SETTINGS, target: readImage(PICTURES.gradient(), DEFAULT_SETTINGS, cam.rect),
       style: STYLES.central, box: [-100, -100, 200, 200], z: plan('suburb'), vary,
       occ: new Occupancy(-100, -100, 2, 300, 300), ground: new Ground(empty()), laid,
       plazas: [], parks, paths: [], ways: [], cores: [], mmPerMetre: cam.s });
     const built = build([park]);
     const pitch = built.landuse.find(a => a.cls === 'pitch');
     expect(pitch).toBeDefined();
-    expect(built.buildings[0].school).toEqual({ host: 'lot', pinId: 'p1', yard: ring, frontage: lot.o, pitch: pitch!.shape[0].pts });
+    expect(built.buildings[0].school).toEqual({ host: 'lot', pinId: 'p1', yard: ring, frontage: lot.o, entrance: [30, 4], gate: [30, 0], pitch: pitch!.shape[0].pts });
     expect(build([]).buildings[0].school).toMatchObject({ yard: ring, pitch: null });
+    // The frontage bows away from the hall, so its gate falls off the chord between the corners.
+    const bend = { ...lot, o: [0, 0, 30, -2, 60, 0], i: [0, 35, 30, 35, 60, 35] };
+    expect(build([], new Footprints(), bend).buildings[0].school).toMatchObject({ entrance: [30, 4], gate: [30, -2] });
+    const folded = { ...bend, o: [0, 0, 30, 7, 60, 0] };
+    expect(build([], new Footprints(), folded).buildings[0].school).toMatchObject({ entrance: [30, 4], gate: null });
+    // A narrow row school opens straight onto the frontage, with no intervening yard.
+    const row = { ...lot, label: 'rows' as const, o: [0, 0, 16, 0], i: [0, 22, 16, 22] };
+    expect(build([], new Footprints(), row).buildings[0].school).toMatchObject({ entrance: [8, 0], gate: [8, 0] });
     const occupied = new Footprints();
     occupied.add(ring);
     const refused = build([park], occupied);

@@ -12,7 +12,7 @@ export type Shape = Ring[];
 
 /** The ground and access fitted with an image-mode school, in local metres. */
 export type SchoolGround = { pinId: string | null } & (
-  | { host: 'lot'; yard: number[]; frontage: number[]; pitch: number[] | null }
+  | { host: 'lot'; yard: number[]; frontage: number[]; entrance: [number, number]; gate: [number, number] | null; pitch: number[] | null }
   | { host: 'street'; yard: number[] | null; street: number[]; segmentOffset: number; entrance: [number, number]; footway: number[] | null }
 );
 
