@@ -1,3 +1,4 @@
+import { schoolPavements } from '../../lab/school-pavements';
 import { lotAccess } from '../../lab/lot-access';
 import { empty, type Way } from '@/tiles';
 import { expect, test } from 'vitest';
@@ -60,4 +61,38 @@ test('block-lot access follows the outward normal across the verge and stops at 
   expect(at().reason).toBe('street runs along approach');
   front.pts = [-20, -20, 20, -20];
   expect(at().point).toBeNull();
+});
+
+test('direct pavement walks stay on one side and stop at intervening roads, rail, buildings and water', () => {
+  const town = empty();
+  town.ways.push({ kind: 'road', cls: 'minor', width: 6, pts: [0, 0, 100, 0] });
+  const walk = () => schoolPavements(town)({ access: 'clear', outcome: 'near junction', school: [80, 14], from: [80, 10], streetPoint: [80, 0] });
+  const home = () => walk()?.([20, 5], [20, 0]);
+  expect(home()).toEqual({ metres: 66.5, points: [20, 5, 20, 4.25, 80, 4.25, 80, 10] });
+  expect(walk()?.([20, -5], [20, 0])).toBeNull();
+  expect(walk()?.([20, 5], [20, 1])).toBeNull();
+  town.ways.push({ kind: 'road', cls: 'minor', width: 4, pts: [50, 6, 50, 30] });
+  expect(home()).toBeNull();
+  town.ways.pop();
+  town.ways.push({ kind: 'rail', cls: 'rail', width: 2, pts: [50, -20, 50, 30] });
+  expect(home()).toBeNull();
+  town.ways[1].bridge = true;
+  expect(home()?.metres).toBe(66.5);
+  town.streams.push({ pts: [50, -10, 50, 20], width: 1 });
+  expect(home()).toBeNull();
+  town.streams = [];
+  town.buildings.push({ h: 3, min: 0, shape: [{ pts: [40, 4, 42, 4, 42, 6, 40, 6], seam: new Uint8Array(4) }] });
+  expect(home()).toBeNull();
+});
+
+test('a pavement can follow a bend on one street in either direction', () => {
+  const town = empty();
+  town.ways.push({ kind: 'road', cls: 'minor', width: 6, pts: [0, 0, 40, 0, 80, 30] });
+  const pavement = schoolPavements(town);
+  const forwards = pavement({ access: 'clear', outcome: 'added', school: [64, 32], from: [57, 19], streetPoint: [60, 15] });
+  const back = pavement({ access: 'clear', outcome: 'added', school: [10, 8], from: [10, 5], streetPoint: [10, 0] });
+  const walk = forwards?.([10, 5], [10, 0]);
+  expect(walk?.points).toHaveLength(10);
+  expect(walk?.metres).toBeCloseTo(back?.([57, 19], [60, 15])?.metres ?? 0);
+  expect(forwards?.([10, -5], [10, 0])).toBeNull();
 });

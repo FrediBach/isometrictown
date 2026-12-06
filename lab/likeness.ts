@@ -2,6 +2,7 @@
  * The likeness lab: draws towns from pictures at a run of scales, headless, and scores how like
  * each picture the drawing is. `npm run likeness` drives it through `lab/likeness.mjs`.
  */
+import { schoolPavements } from './school-pavements';
 import { lotAccess } from './lot-access';
 import { StreetDistances } from './street-distances';
 import { schoolHomeCells, schoolStreetLegs } from './school-homes';
@@ -354,6 +355,7 @@ function farmMap(scene: Scene): string | undefined {
 /** Match the radial allocation at its exact siting point, retaining reservations that never became schools. */
 function schoolReport(scene: Scene) {
   const network = new StreetDistances(scene.streets);
+  const pavement = schoolPavements(scene.town);
   const credits = scene.homes && schoolHomeCells(scene.homes, scene.schoolCatchments, scene.town.tagged, lotAccess(scene.town));
   const allocations = new Map(scene.schoolCatchments.map(c => [c.site.join(','), c]));
   const approaches = new Map(scene.town.controls?.schoolApproaches?.map(a => [a.school.join(','), a]));
@@ -374,7 +376,7 @@ function schoolReport(scene: Scene) {
     }
     const approach = approaches.get(middle.join(',')) ?? null;
     const credit = credits?.get(key);
-    const homeCells = credit && catchment ? { ...credit, ...schoolStreetLegs(network, approach, credit.cells, catchment.radius) } : null;
+    const homeCells = credit && catchment ? { ...credit, ...schoolStreetLegs(network, approach, credit.cells, catchment.radius, pavement(approach)) } : null;
     return [{ ...site, footprint, catchment, homeCells, footwayEndGapMetres, approach, crossingAdded: approach?.outcome === 'added' ? approach.streetPoint : null }];
   });
   const omittedPins = activePins(scene.set.imagePins).filter(p => p.kind === 'school' && !placed.some(s => s.pinId === p.id)).map(p => p.id);
@@ -452,6 +454,12 @@ function schoolHomeMap(scene: Scene, { placed }: ReturnType<typeof schoolReport>
       const line = project(scene, longest.points);
       line.forEach(include);
       fronts.push(`<polyline points="${line.join(' ')}" fill="none" stroke="#263f80" stroke-width="${scene.cam.s * 3}"/>`);
+    }
+    const walk = school.homeCells?.pavement.longest;
+    if (walk) {
+      const line = project(scene, walk.points);
+      line.forEach(include);
+      fronts.push(`<polyline points="${line.join(' ')}" fill="none" stroke="#af5129" stroke-width="${scene.cam.s * 3}"><title>Direct pavement walk · ${Math.round(walk.metres)} m</title></polyline>`);
     }
     const pad = 6 * scene.cam.s, x = left - pad, y = top - pad;
     const dx = i % cols * 220, dy = Math.floor(i / cols) * 185;
